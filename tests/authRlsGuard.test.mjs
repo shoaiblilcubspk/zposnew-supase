@@ -27,7 +27,7 @@ function main() {
   assert(/revoke all on schema public from anon/i.test(mig31), 'anon schema access revoked in 0031');
   assert(/revoke all on all tables in schema public from anon/i.test(mig31), 'anon table privileges revoked in 0031');
   assert(/for select to authenticated/i.test(mig31), 'authenticated read policies present in 0031');
-  assert(!/to anon, authenticated/i.test(mig31), 'no permissive anon, authenticated policies in 0031');
+  assert(!/to\s+anon\b/i.test(mig31), 'no anon role policies in 0031');
 
   const fnPath = path.resolve(process.cwd(), 'supabase/functions/staff-auth/index.ts');
   assert(fs.existsSync(fnPath), 'staff-auth Edge Function exists');
