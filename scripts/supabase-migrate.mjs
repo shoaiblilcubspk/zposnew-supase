@@ -120,10 +120,10 @@ async function deployStaffAuthFunction(target) {
   const form = new FormData();
   form.append('metadata', JSON.stringify({
     name: 'staff-auth',
-    entrypoint_path: 'index.ts',
+    entrypoint_path: 'supabase/functions/staff-auth/index.ts',
     verify_jwt: false,
   }));
-  form.append('file', new File([source], 'index.ts', { type: 'application/typescript' }));
+  form.append('file', new File([source], 'supabase/functions/staff-auth/index.ts', { type: 'application/typescript' }));
 
   const res = await fetch(`${API}/projects/${target.ref}/functions/deploy?slug=staff-auth`, {
     method: 'POST',

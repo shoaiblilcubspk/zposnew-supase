@@ -403,10 +403,14 @@ const { profile, loading, isFirstLaunch,
 4. The pull worker (`pullSync`) pulls `staff_users` (and every `SYNCED_TABLES` entry) to every
    device on boot / interval / focus / reconnect, so a user created on Device A appears on Device B.
 
-### 8.2 RLS — `supabase/migrations/0008_rls_policies.sql`
-Every table (incl. `staff_users`) has RLS **enabled** with an explicit all-access policy for
-`anon, authenticated` (single-shop model; the client uses the ANON key, no Supabase-Auth session).
-The **service role** key (server-only) bypasses RLS.
+#### 8.2 RLS + Supabase Auth — `supabase/migrations/0031_supabase_auth_strict_rls.sql`
+Every public table has RLS **enabled** with explicit policies scoped to `authenticated` for
+business tables (and `service_role` only for internal infra tables `_migrations`,
+`bundle_operations`, `repair_quarantine`, `sequence_registry`). Direct table mutations from
+client roles are revoked — all client writes go through the `SECURITY DEFINER`
+`public.apply_bundle` RPC after the client signs into a Supabase Auth session via the
+`staff-auth` Edge Function (`src/data/cloudAuth.ts`). Local/offline staff login continues to
+verify local `staff_users.password_hash` directly in SQLite.
 
 ```sql
 alter table public.staff_users enable row level security;
@@ -478,3 +482,7 @@ select username, updated_at from public.staff_users order by updated_at desc;
 - The emergency recovery **code hash** is device-local (`localStorage`) by design; treat the
   printed recovery code like a master key.
 ```
+
+## Supabase Auth Session Bridge & Strict RLS (0031)
+- Migration `0031_supabase_auth_strict_rls.sql` revokes `anon` privileges/policies, enforces `authenticated` reads + `SECURITY DEFINER` `apply_bundle` writes, and restricts infrastructure tables to `service_role`.
+- Edge Function `staff-auth` verifies `staff_users.password_hash` server-side and returns session tokens for `src/data/cloudAuth.ts`.

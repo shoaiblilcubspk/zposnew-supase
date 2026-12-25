@@ -182,22 +182,28 @@
 - **store_settings.store_phone**: cleans trailing float decimals (`.0`) caused by numeric coercion
   and restores leading national zero for 10-digit mobile numbers. Protected in settingsService and mappers.
 
-### Clone schema parity & security hardening (0029)
+### Clone schema parity & security hardening (0029, 0030 & 0031)
 - **products.topping_ids_json**: product→topping associations are now a synced column written
   inside the product create/update bundle (previously device localStorage only). Local schema
   mirrors the column + ALTER migration for existing databases; `productToppingsService` reads/writes
   the DB column (legacy localStorage values are only a read fallback).
-- **Storage bucket `pos-backups`** (private) + scoped storage policies are now provisioned by a
+- **Storage bucket `pos-backups`** (private) + scoped storage policies are provisioned by a
   numbered migration, so `supabase/migrations/*` alone (or `MASTER_SCHEMA.sql`) builds the complete
   schema including cloud/local backup support.
-- **RLS on infra tables**: `_migrations` has RLS enabled with a `service_role`-only SELECT
-  policy (`migrations_service_role_read`, migration 0030) so anon/authenticated have zero
-  access (Management API / service role only); `sequence_registry` has RLS enabled with a
-  read-only SELECT policy for anon/authenticated (apply_bundle reads it; anon cannot modify it).
-- **Security boundary (honest limitation)**: staff login is app-level; the client uses the ANON
-  key with no Supabase Auth session, so single-shop business tables use permissive anon policies
-  and storage buckets are anon-writable by anyone holding the shipped anon key. This is a known
-  design limitation; hardening requires Supabase Auth + device sessions.
+- **Supabase Auth + strict `authenticated`-only RLS (0031)**:
+  - `apply_bundle` runs as `SECURITY DEFINER` with `set search_path = public, pg_temp` so all
+    client writes flow through the single atomic bundle RPC while direct table
+    `INSERT`/`UPDATE`/`DELETE` grants from `anon` and `authenticated` are revoked.
+  - `anon` schema, table, sequence, and function privileges are revoked; business tables grant
+    read/pull (`SELECT`) + RLS policy to `authenticated` only; infra tables (`_migrations`,
+    `bundle_operations`, `repair_quarantine`, `sequence_registry`) are locked to `service_role`.
+  - Storage buckets (`product-images` and `pos-backups`) allow `authenticated` role only.
+  - `staff-auth` Edge Function (`supabase/functions/staff-auth/index.ts`) verifies `staff_users`
+    PBKDF2 hashes server-side and mints a Supabase Auth session (`setSession` on client),
+    deployed automatically by `scripts/supabase-migrate.mjs` alongside `disable_signup: true`.
+  - Local offline staff login (`staff_users.password_hash` PBKDF2) remains 100% functional
+    without internet; queued local bundles wait cleanly when unauthenticated/offline and drain
+    once a session is established.
 
 ### Supabase Auth Bridge + Strict Authenticated RLS (0031)
 - **staff-auth Edge Function**: verifies staff password against cloud \`staff_users\` PBKDF2 hash and issues Supabase Auth session tokens for cloud push/pull/storage while keeping local SQLite login offline-ready.
