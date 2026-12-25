@@ -199,6 +199,11 @@
   and storage buckets are anon-writable by anyone holding the shipped anon key. This is a known
   design limitation; hardening requires Supabase Auth + device sessions.
 
+### Supabase Auth Bridge + Strict Authenticated RLS (0031)
+- **staff-auth Edge Function**: verifies staff password against cloud \`staff_users\` PBKDF2 hash and issues Supabase Auth session tokens for cloud push/pull/storage while keeping local SQLite login offline-ready.
+- **apply_bundle (0031)**: runs as \`SECURITY DEFINER\` with pinned \`search_path = public, pg_temp\`, granted only to \`authenticated\` and \`service_role\`.
+- **Strict RLS & privileges (0031)**: revokes \`anon\` table/sequence/function/schema privileges and policies across public tables and storage buckets (\`product-images\`, \`pos-backups\`); business tables allow \`authenticated\` read + bundle writes, while infrastructure tables are restricted to \`service_role\`.
+
 ### Repair safety net (0015)
 - **repair_quarantine**: `id`, `table_name`, `row_id`, `payload` (jsonb), `reason`, `created_at`.
   RLS enabled with `anon/authenticated` all-access. `scripts/repair-halfsaved.mjs` moves

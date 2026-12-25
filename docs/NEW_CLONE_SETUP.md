@@ -182,3 +182,6 @@ worker. The header sync indicator shows real pending/failed/synced state from th
 - **Duplicated/half-saved rows from an older build:** run the repair script (Section 9). Never
   fix a specific row in code (§1.6.5).
 - **Rebuild schema from scratch on an empty project:** run `supabase/MASTER_SCHEMA.sql`.
+
+## Cloud Auth & Strict RLS (0031 + `staff-auth`)
+Running `node scripts/supabase-migrate.mjs` applies all numbered migrations (including `0031_supabase_auth_strict_rls.sql`), disables public signups (`disable_signup: true`), and deploys the `staff-auth` Edge Function automatically.

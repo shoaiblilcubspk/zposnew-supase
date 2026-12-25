@@ -8,8 +8,10 @@
 import React from 'react';
 import {
   countPending, countFailed, getActiveQueue, retryFailed, discardFailed, flushQueue,
-  getPullStatus, pullNow, fullResync, isSupabaseConfigured, type SyncQueueRow,
+  getPullStatus, pullNow, fullResync, isSupabaseConfigured, hasCloudSession, signInCloud,
+  type SyncQueueRow,
 } from '../../../data';
+import { useUsersStore } from '../../../stores';
 
 const ACTION_LABELS: Record<string, string> = {
   create_sale: 'Sale created',
@@ -60,16 +62,23 @@ const STATUS_UI: Record<string, { label: string; cls: string }> = {
 };
 
 export function DeviceMeshTab() {
+  const currentUser = useUsersStore((s) => s.currentUser);
   const [pending, setPending] = React.useState(0);
   const [failed, setFailed] = React.useState(0);
   const [items, setItems] = React.useState<SyncQueueRow[]>([]);
   const [online, setOnline] = React.useState<boolean>(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [busy, setBusy] = React.useState(false);
   const [pull, setPull] = React.useState(getPullStatus());
+  const [cloudAuthed, setCloudAuthed] = React.useState(true);
+  const [cloudPassword, setCloudPassword] = React.useState('');
+  const [cloudAuthBusy, setCloudAuthBusy] = React.useState(false);
+  const [cloudAuthMsg, setCloudAuthMsg] = React.useState<string | null>(null);
 
   const refresh = React.useCallback(async () => {
-    const [p, f, list] = await Promise.all([countPending(), countFailed(), getActiveQueue()]);
-    setPending(p); setFailed(f); setItems(list);
+    const [p, f, list, authed] = await Promise.all([
+      countPending(), countFailed(), getActiveQueue(), hasCloudSession(),
+    ]);
+    setPending(p); setFailed(f); setItems(list); setCloudAuthed(authed);
     setPull(getPullStatus());
     setOnline(typeof navigator === 'undefined' ? true : navigator.onLine);
   }, []);
@@ -99,6 +108,26 @@ export function DeviceMeshTab() {
   const discard = async (operationId: string) => {
     await discardFailed(operationId); await refresh();
   };
+  const connectCloudSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const loginId = currentUser?.username || currentUser?.email || currentUser?.id || '';
+    if (!loginId || !cloudPassword) return;
+    setCloudAuthBusy(true);
+    setCloudAuthMsg(null);
+    try {
+      const res = await signInCloud(loginId, cloudPassword);
+      if (!res.ok) {
+        setCloudAuthMsg(res.message);
+        return;
+      }
+      setCloudPassword('');
+      await flushQueue().catch(() => {});
+      await pullNow().catch(() => {});
+      await refresh();
+    } finally {
+      setCloudAuthBusy(false);
+    }
+  };
 
   const configured = isSupabaseConfigured();
   const lastPull = pull.lastPullAt
@@ -112,6 +141,34 @@ export function DeviceMeshTab() {
           Supabase is not configured in this build (<code className="font-mono">VITE_SUPABASE_URL</code> / <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> missing). Add them in hosting Environment Variables and redeploy.
         </div>
       )}
+      {configured && !cloudAuthed && (
+        <form
+          onSubmit={(e) => void connectCloudSession(e)}
+          className="mb-3 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-700 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>
+            Cloud sign-in required for push/pull{currentUser?.username ? ` (${currentUser.username})` : ''}. Local POS &amp; queue stay active.
+            {cloudAuthMsg ? ` — ${cloudAuthMsg}` : ''}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="password"
+              value={cloudPassword}
+              onChange={(e) => setCloudPassword(e.target.value)}
+              placeholder="Password"
+              className="h-7 w-32 rounded border border-white/[0.12] bg-black/20 px-2 text-[12px] text-white outline-none"
+            />
+            <button
+              type="submit"
+              disabled={cloudAuthBusy || !cloudPassword}
+              className="rounded border border-white/[0.12] px-2.5 py-1 text-[12px] hover:bg-white/[0.06] disabled:opacity-50"
+            >
+              {cloudAuthBusy ? 'Signing in…' : 'Sign in cloud'}
+            </button>
+          </div>
+        </form>
+      )}
+
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-[15px] font-semibold tracking-tight">Cloud Sync</h3>
         <div className="flex items-center gap-1.5">

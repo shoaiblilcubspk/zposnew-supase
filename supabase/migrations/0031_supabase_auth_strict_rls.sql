@@ -2,30 +2,6 @@
 -- ============================================================================
 -- SUPABASE AUTH SESSIONS + STRICT AUTHENTICATED-ONLY RLS (clone-ready)
 -- ============================================================================
--- Before: single-shop permissive policies granted `anon` (and authenticated) full CRUD on
--- every business table + storage buckets, because the client had no Supabase Auth session.
--- Now: the app acquires a real Supabase Auth session via the `staff-auth` Edge Function
--- (which verifies the synced staff_users PBKDF2 hash server-side). Local/offline staff
--- login is unchanged; only cloud push/pull/storage require the authenticated JWT.
---
--- This migration:
---   1. Makes apply_bundle SECURITY DEFINER (pinned search_path) so ALL business writes still
---      flow through the ONE atomic bundle RPC even though direct table writes are revoked.
---   2. Enables RLS on every public table with explicit policies:
---        - business/synced tables: SELECT for authenticated only (read mirror/pull).
---        - infra tables (_migrations, bundle_operations, repair_quarantine,
---          sequence_registry): service_role-only policy, zero client access.
---   3. Revokes ALL privileges from anon (tables, sequences, functions, schema usage) and
---      makes future postgres-created objects default-closed for anon/authenticated until a
---      migration explicitly grants + policies them (complete-ship rule §1.5.12).
---   4. Revokes INSERT/UPDATE/DELETE from authenticated on every public table — the ONLY
---      write entry is the SECURITY DEFINER apply_bundle RPC (plus service_role server jobs).
---   5. Tightens both storage buckets to authenticated-only policies (drops legacy anon ones).
--- ============================================================================
-
--- ─────────────────────────────────────────────────────────────────────────────
--- 1. apply_bundle (same logic as 0027) — SECURITY DEFINER, owner-run, pinned path
--- ─────────────────────────────────────────────────────────────────────────────
 create or replace function public.apply_bundle(
   p_operation_id text,
   p_action       text,
@@ -125,8 +101,6 @@ begin
 end;
 $$;
 
-grant execute on function public.apply_bundle(text, text, jsonb) to anon, authenticated;
-
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 2. Lock down schema + functions
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -142,7 +116,6 @@ grant execute on function public.apply_bundle(text, text, jsonb) to authenticate
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 3. Table privileges + RLS policies (business = authenticated SELECT; infra = service_role)
---    Every public table ends with RLS enabled and at least one explicit policy (Rule 5).
 -- ─────────────────────────────────────────────────────────────────────────────
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;
@@ -163,7 +136,6 @@ begin
   loop
     execute format('alter table public.%I enable row level security;', t.relname);
 
-    -- Drop every prior policy on the table so anon/authenticated never inherit stale access.
     for p in
       select policyname from pg_policies
       where schemaname = 'public' and tablename = t.relname
@@ -190,8 +162,6 @@ begin
 end;
 $$;
 
--- Future objects created by migrations default-closed for client roles. A new table must ship
--- its own RLS policy + explicit `grant select ... to authenticated` (and bundle support).
 alter default privileges for role postgres in schema public revoke all on tables from public;
 alter default privileges for role postgres in schema public revoke all on tables from anon;
 alter default privileges for role postgres in schema public revoke all on tables from authenticated;
