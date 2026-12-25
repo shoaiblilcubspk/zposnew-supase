@@ -155,9 +155,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!profile) return;
     const { resetUserPin } = await import('../lib/services/users/userRepository');
     await resetUserPin(profile.id, newPin);
-    if (await hasCloudSession()) {
-      const loginId = profile.username || profile.email || profile.id;
-      await signInCloud(loginId, newPin).catch(() => {});
+    const loginId = profile.username || profile.email || profile.id;
+    if (loginId) {
+      const res = await signInCloud(loginId, newPin).catch(() => null);
+      if (res?.ok) {
+        await flushQueue().catch(() => {});
+        await pullNow().catch(() => {});
+      }
     }
     sonner.success('Password updated successfully.');
   };

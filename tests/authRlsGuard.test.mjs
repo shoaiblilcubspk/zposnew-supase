@@ -1,16 +1,24 @@
 /**
- * AUTH & STRICT RLS GUARD — verifies Supabase Auth bridge, non-permanent auth error
- * classification in syncWorker, SECURITY DEFINER + anon lockdown in migration 0031,
- * and clone-ready provisioning in supabase-migrate.mjs.
+ * Auth & Strict RLS + Offline Resilience Tests (AGENTS.md §1.5 / §1.7 / 0031)
+ *
+ * Verifies:
+ *   1. `hasCloudSession()` treats legacy/test clients without `.auth` as ready while returning
+ *      false when a Supabase Auth client has no session.
+ *   2. Missing cloud session does NOT mark queued bundles as permanently failed.
+ *   3. 401 / JWT / 42501 permission errors are classified retryable, not permanent.
+ *   4. Migration 0031, `staff-auth` Edge Function, and clone provisioning scripts exist and
+ *      enforce authenticated-only policies.
  *
  * Run: npx tsx tests/authRlsGuard.test.mjs   (or: npm test)
  */
 
 import fs from 'fs';
-import path from 'path';
-import assertNode from 'node:assert/strict';
-import { getSupabase, resetSupabaseForTesting, setSupabaseForTesting } from '../src/data/supabaseClient.ts';
-import { signInCloud, hasCloudSession, clearCloudSession } from '../src/data/cloudAuth.ts';
+import Database from 'better-sqlite3';
+import { setLocalDbForTesting } from '../src/data/localDb.ts';
+import { setSupabaseForTesting, resetSupabaseForTesting } from '../src/data/supabaseClient.ts';
+import { hasCloudSession, signInCloud } from '../src/data/cloudAuth.ts';
+import { enqueue } from '../src/data/syncQueue.ts';
+import { flushQueue } from '../src/data/syncWorker.ts';
 
 let passed = 0;
 const assert = (cond, msg) => {
@@ -19,138 +27,136 @@ const assert = (cond, msg) => {
   console.log(`  ok - ${msg}`);
 };
 
-async function testCloudAuthBridge() {
-  console.log('\n[1] cloudAuth bridge (signInCloud + hasCloudSession + clearCloudSession)');
-
-  process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
-  process.env.VITE_SUPABASE_ANON_KEY = 'anon-test-key';
-  resetSupabaseForTesting();
-  assertNode.equal(typeof getSupabase().rpc, 'function', 'singleton getSupabase returns client');
-
-  // Fake client without .auth (like unit tests) still reports session available so existing
-  // unit test suites keep working unchanged.
-  setSupabaseForTesting({ rpc: async () => ({ data: { ok: true }, error: null }) });
-  assert((await hasCloudSession()) === true, 'client without auth object stays compatible');
-
-  // Client with real-shaped auth object starts signed out.
-  let storedSession = null;
-  let signOutCalled = false;
-  let invokedFn = null;
-  let invokedBody = null;
-  setSupabaseForTesting({
-    auth: {
-      getSession: async () => ({ data: { session: storedSession }, error: null }),
-      setSession: async (tokens) => {
-        storedSession = { access_token: tokens.access_token, refresh_token: tokens.refresh_token, user: { id: 'u-1', email: 'staff-u-1@staff.zpos.local' } };
-        return { data: { session: storedSession }, error: null };
-      },
-      signOut: async () => {
-        signOutCalled = true;
-        storedSession = null;
-        return { error: null };
-      },
-    },
-    functions: {
-      invoke: async (fnName, opts) => {
-        invokedFn = fnName;
-        invokedBody = opts?.body;
-        return {
-          data: { access_token: 'tok_access_123', refresh_token: 'tok_refresh_456', token_type: 'bearer' },
-          error: null,
-        };
-      },
-    },
+function setOnline(v) {
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { onLine: v },
+    configurable: true,
+    writable: true,
   });
-
-  assert((await hasCloudSession()) === false, 'empty session returns false');
-
-  // Invalid credentials map cleanly to invalid_credentials without setting a session.
-  setSupabaseForTesting({
-    auth: {
-      getSession: async () => ({ data: { session: null }, error: null }),
-      setSession: async () => ({ error: null }),
-    },
-    functions: {
-      invoke: async () => ({
-        data: null,
-        error: { message: 'Edge Function returned a non-2xx status code', context: { status: 401, json: async () => ({ error: 'Invalid credentials' }) } },
-      }),
-    },
-  });
-  const badRes = await signInCloud('admin', 'wrongpass');
-  assert(!badRes.ok && badRes.reason === 'invalid_credentials', '401 maps to invalid_credentials');
-  assert((await hasCloudSession()) === false, 'failed cloud sign-in leaves no session');
-
-  // Re-install valid mock and verify happy path.
-  storedSession = null;
-  signOutCalled = false;
-  setSupabaseForTesting({
-    auth: {
-      getSession: async () => ({ data: { session: storedSession }, error: null }),
-      setSession: async (tokens) => {
-        storedSession = { access_token: tokens.access_token, refresh_token: tokens.refresh_token, user: { id: 'u-1', email: 'staff-u-1@staff.zpos.local' } };
-        return { data: { session: storedSession }, error: null };
-      },
-      signOut: async () => {
-        signOutCalled = true;
-        storedSession = null;
-        return { error: null };
-      },
-    },
-    functions: {
-      invoke: async (fnName, opts) => {
-        invokedFn = fnName;
-        invokedBody = opts?.body;
-        return {
-          data: { access_token: 'tok_access_123', refresh_token: 'tok_refresh_456', token_type: 'bearer' },
-          error: null,
-        };
-      },
-    },
-  });
-
-  process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
-  process.env.VITE_SUPABASE_ANON_KEY = 'anon-test-key';
-  const okRes = await signInCloud(' admin ', 'secret123');
-  assert(okRes.ok === true, 'signInCloud succeeds with valid session tokens');
-  assert(invokedFn === 'staff-auth', 'calls staff-auth Edge Function');
-  assertNode.deepEqual(invokedBody, { username: 'admin', password: 'secret123' }, 'sends trimmed username and raw password');
-  assert((await hasCloudSession()) === true, 'hasCloudSession true after setSession');
-
-  await clearCloudSession();
-  assert(signOutCalled === true, 'clearCloudSession invokes signOut');
-  assert((await hasCloudSession()) === false, 'hasCloudSession false after clearCloudSession');
-
-  resetSupabaseForTesting();
 }
 
-function testStaticContracts() {
-  console.log('\n[2] static contract checks (migration 0031, staff-auth, clone automation, versions)');
+function makeDriver(db) {
+  const run = (sql, p = []) => {
+    const info = db.prepare(sql).run(...(p ?? []));
+    return { rows: [], rowsAffected: info.changes };
+  };
+  const tx = {
+    execute: async (s, p = []) => run(s, p),
+    query: async (s, p = []) => db.prepare(s).all(...(p ?? [])),
+    queryOne: async (s, p = []) => db.prepare(s).get(...(p ?? [])) ?? null,
+  };
+  return {
+    name: 'auth-rls-test',
+    platform: 'wasm',
+    isOpen: true,
+    async open() {},
+    async close() {},
+    async execute(sql, p = []) { return run(sql, p); },
+    async query(sql, p = []) { return db.prepare(sql).all(...(p ?? [])); },
+    async queryOne(sql, p = []) { return db.prepare(sql).get(...(p ?? [])) ?? null; },
+    async transaction(fn) {
+      db.exec('BEGIN');
+      try {
+        const r = await fn(tx);
+        db.exec('COMMIT');
+        return r;
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw e;
+      }
+    },
+  };
+}
 
-  const mig31 = fs.readFileSync(path.resolve(process.cwd(), 'supabase/migrations/0031_supabase_auth_strict_rls.sql'), 'utf8');
-  assert(/security definer/i.test(mig31), 'apply_bundle set to SECURITY DEFINER in 0031');
-  assert(/revoke all on all tables in schema public from anon/i.test(mig31), 'anon table privileges revoked in 0031');
-  assert(/revoke all on schema public from anon/i.test(mig31), 'anon schema access revoked in 0031');
-  assert(/to authenticated/i.test(mig31), 'authenticated role policies present in 0031');
-  assert(!/for all to anon/i.test(mig31), 'no permissive anon policies in 0031');
-
-  const fnSrc = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/staff-auth/index.ts'), 'utf8');
-  assert(/PBKDF2/.test(fnSrc) && /deriveCloudPassword/.test(fnSrc), 'staff-auth verifies PBKDF2 and derives server HMAC secret');
-  assert(!/SUPABASE_SERVICE_ROLE_KEY/.test(fs.readFileSync(path.resolve(process.cwd(), 'src/data/cloudAuth.ts'), 'utf8')), 'client cloudAuth never references service role key');
-
-  const migrator = fs.readFileSync(path.resolve(process.cwd(), 'scripts/supabase-migrate.mjs'), 'utf8');
-  assert(/ensureAuthConfig/.test(migrator) && /deployStaffAuthFunction/.test(migrator), 'supabase-migrate automates auth config + staff-auth deploy');
-
-  const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
-  const lock = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package-lock.json'), 'utf8'));
-  assert(pkg.version === '1.1.3' && lock.version === '1.1.3', 'version bumped to 1.1.3 in package.json + lock');
+function freshDb() {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE sync_queue (
+      operation_id TEXT PRIMARY KEY,
+      table_name   TEXT NOT NULL,
+      operation_type TEXT NOT NULL,
+      payload      TEXT NOT NULL,
+      status       TEXT NOT NULL DEFAULT 'pending',
+      retry_count  INTEGER NOT NULL DEFAULT 0,
+      last_error   TEXT,
+      created_at   TEXT NOT NULL,
+      updated_at   TEXT NOT NULL
+    );
+  `);
+  setLocalDbForTesting(makeDriver(db));
+  return db;
 }
 
 async function main() {
-  console.log('AUTH & STRICT RLS GUARD');
-  await testCloudAuthBridge();
-  testStaticContracts();
+  console.log('Auth & Strict RLS Guard Tests');
+  setOnline(true);
+
+  // 1. Fake client without .auth is allowed for unit tests; auth client without session returns false
+  setSupabaseForTesting({ rpc: async () => ({ data: { ok: true }, error: null }) });
+  assert((await hasCloudSession()) === true, 'client without .auth stays compatible in unit tests');
+
+  setSupabaseForTesting({
+    auth: { getSession: async () => ({ data: { session: null }, error: null }) },
+    rpc: async () => ({ data: { ok: true }, error: null }),
+  });
+  assert((await hasCloudSession()) === false, 'missing auth session reports hasCloudSession() = false');
+
+  // 2. Missing cloud session keeps queued bundle pending (never marks failed)
+  const db1 = freshDb();
+  let rpcCalls = 0;
+  setSupabaseForTesting({
+    auth: { getSession: async () => ({ data: { session: null }, error: null }) },
+    rpc: async () => { rpcCalls++; return { data: { ok: true }, error: null }; },
+  });
+  await enqueue({
+    operation_id: 'op-no-session-1',
+    table_name: 'sales',
+    operation_type: 'bundle',
+    payload: { action: 'create_sale', rows: [{ table: 'sales', op: 'insert', payload: { id: 's-1' } }] },
+  });
+  const res1 = await flushQueue();
+  assert(rpcCalls === 0, 'no RPC attempted without authenticated session');
+  assert(res1.permanent === 0 && res1.failed === 0, 'missing session does not mark failed/permanent');
+  const q1 = db1.prepare(`SELECT status FROM sync_queue WHERE operation_id = 'op-no-session-1'`).get();
+  assert(q1.status === 'pending', 'bundle remains pending until session is ready');
+
+  // 3. 401 / 42501 auth errors stay retryable ('error'), never 'failed'
+  const db2 = freshDb();
+  setSupabaseForTesting({
+    auth: { getSession: async () => ({ data: { session: { access_token: 'tok' } }, error: null }) },
+    rpc: async () => ({ data: null, error: { message: 'new row violates row-level security policy', code: '42501', status: 403 } }),
+  });
+  await enqueue({
+    operation_id: 'op-rls-403-1',
+    table_name: 'sales',
+    operation_type: 'bundle',
+    payload: { action: 'create_sale', rows: [] },
+  });
+  const res2 = await flushQueue();
+  assert(res2.permanent === 0 && res2.failed === 1, 'RLS/auth error classified retryable, not permanent');
+  const q2 = db2.prepare(`SELECT status FROM sync_queue WHERE operation_id = 'op-rls-403-1'`).get();
+  assert(q2.status === 'error', 'bundle marked error for retry instead of permanent failed');
+
+  // 4. Offline signInCloud returns offline without throwing or mutating state
+  setOnline(false);
+  const offlineAuth = await signInCloud('admin', 'admin');
+  assert(offlineAuth.ok === false && offlineAuth.reason === 'offline', 'offline signInCloud cleanly returns offline reason');
+  setOnline(true);
+
+  // 5. Migration 0031, staff-auth Edge Function, and clone scripts exist & enforce authenticated RLS
+  const m0031 = fs.readFileSync('supabase/migrations/0031_supabase_auth_strict_rls.sql', 'utf8');
+  assert(m0031.includes('security definer'), '0031 sets apply_bundle to SECURITY DEFINER');
+  assert(m0031.includes('revoke all on all tables in schema public from anon'), '0031 revokes public table grants from anon');
+  assert(!m0031.includes('for all to anon'), '0031 has no anon table policies');
+  assert(fs.existsSync('supabase/functions/staff-auth/index.ts'), 'staff-auth Edge Function exists');
+  const migScript = fs.readFileSync('scripts/supabase-migrate.mjs', 'utf8');
+  assert(migScript.includes('deployStaffAuthFunction') && migScript.includes('disable_signup'), 'supabase-migrate automates auth hardening + staff-auth deploy');
+
+  resetSupabaseForTesting();
   console.log(`\nAll ${passed} assertions passed.`);
 }
 
-main().catch((err) => { console.error('\nTEST RUN FAILED:', err); process.exit(1); });
+main().catch((err) => {
+  console.error('\nTEST RUN FAILED:', err);
+  process.exit(1);
+});

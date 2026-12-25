@@ -1,3 +1,8 @@
+-- =============================================================================
+-- ZAYNAHS POS — MASTER SCHEMA (GENERATED FROM ALL NUMBERED MIGRATIONS)
+-- Run on a fresh/empty Supabase project to reproduce the full current schema.
+-- =============================================================================
+
 -- ####### SOURCE: supabase/migrations/0001_init_core_tables.sql #######
 -- =============================================================================
 -- 0001_init_core_tables.sql  —  Phase 1: Core Schema (Store Identity + Settings)
