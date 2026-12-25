@@ -5,8 +5,9 @@ export function useSalesStats(filteredSales: any[], appSettings: any) {
   const salesData = useMemo(() => {
     const salesByDay: Record<string, { date: string; amount: number; count: number; taxAmount: number }> = {};
     filteredSales.forEach(sale => {
-      const date = sale.date || sale.timestamp;
-      const formattedDate = typeof date === 'string' ? date.split('T')[0] : date.toISOString().split('T')[0];
+      const raw = sale.date || sale.timestamp || sale.soldAt || sale.createdAt;
+      const d = raw instanceof Date ? raw : new Date(raw);
+      const formattedDate = Number.isNaN(d.getTime()) ? 'unknown' : d.toISOString().split('T')[0];
       if (!salesByDay[formattedDate]) {
         salesByDay[formattedDate] = { date: formattedDate, amount: 0, count: 0, taxAmount: 0 };
       }
@@ -59,7 +60,7 @@ export function useSalesStats(filteredSales: any[], appSettings: any) {
       sale.items.forEach((item: any) => {
         const category = item.product?.category || 'Uncategorized';
         if (!categories[category]) categories[category] = { name: category, value: 0 };
-        categories[category].value += item.subtotal;
+        categories[category].value += getItemRevenue(item, sale);
       });
     });
     return Object.values(categories);

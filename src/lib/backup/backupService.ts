@@ -9,7 +9,10 @@ import { encryptArchive, decryptArchive, isZposEnvelope } from './zposArchive';
 import { buildImportPreview, applyImport, previewRows, applyRows, type ImportPreview, type ImportPreviewRow, type ImportReport, type ConflictMode } from './importEngine';
 
 function appVersion(): string {
-  try { return (import.meta as any).env?.VITE_APP_VERSION || '1.0.0'; } catch { return '1.0.0'; }
+  try {
+    const v = (import.meta as any).env?.VITE_APP_VERSION || (import.meta as any).env?.VITE_VERSION;
+    return v || '1.1.2';
+  } catch { return '1.1.2'; }
 }
 
 /** Export selected domains (default: all) as an encrypted .zpos string. */

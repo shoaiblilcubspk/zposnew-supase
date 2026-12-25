@@ -64,6 +64,7 @@ export const purchaseRecordsService = {
 
   async delete(id: string): Promise<void> {
     const record = await localQueryOne<any>(`SELECT * FROM purchase_records WHERE id = ? AND deleted_at IS NULL;`, [id]);
+    if (!record) throw new Error(`Purchase record ${id} not found.`);
 
     // ONE atomic bundle: append the stock reversal (Rule 7) + recompute stock cache +
     // remove the purchase log row. Either all of it lands or none of it (no half-delete).
@@ -71,32 +72,47 @@ export const purchaseRecordsService = {
     let ledgerRec: InventoryTxRecord | null = null;
     const now = Date.now();
 
-    if (record && record.product_id) {
-      const qty = Number(record.quantity) || 0;
-      const balRow = await localQueryOne<{ bal: number }>(
-        `SELECT COALESCE(SUM(quantity), 0) as bal FROM inventory_ledger WHERE product_id = ?;`,
-        [record.product_id]
+    if (record.product_id) {
+      const prod = await localQueryOne<{ track_inventory: number; is_service: number }>(
+        `SELECT track_inventory, is_service FROM products WHERE id = ?;`, [record.product_id]
       );
-      const existingSum = balRow ? Number(balRow.bal) : 0;
-      ledgerRec = {
-        id: `itx_purge_${id}`,
-        productId: record.product_id,
-        variantId: record.variant_id || undefined,
-        type: 'ADJUSTMENT',
-        quantity: -qty,
-        referenceType: 'ADJUSTMENT',
-        referenceId: id,
-        deviceId: '',
-        userId: 'system',
-        notes: `Reversal of purchase ${id}`,
-        createdAt: now,
-      };
-      ops.push(buildInventoryLedgerOp(ledgerRec));
-      ops.push({ table: 'products', op: 'update', id: record.product_id, patch: { stock: existingSum - qty } });
+      if (prod && Number(prod.track_inventory) !== 0 && Number(prod.is_service) !== 1) {
+        const qty = Number(record.quantity) || 0;
+        const balRow = await localQueryOne<{ bal: number }>(
+          `SELECT COALESCE(SUM(quantity), 0) as bal FROM inventory_ledger WHERE product_id = ?;`,
+          [record.product_id]
+        );
+        const existingSum = balRow ? Number(balRow.bal) : 0;
+        ledgerRec = {
+          id: `itx_purge_${id}`,
+          productId: record.product_id,
+          variantId: record.variant_id || undefined,
+          type: 'ADJUSTMENT',
+          quantity: -qty,
+          referenceType: 'ADJUSTMENT',
+          referenceId: id,
+          deviceId: '',
+          userId: 'system',
+          notes: `Reversal of purchase ${id}`,
+          createdAt: now,
+        };
+        ops.push(buildInventoryLedgerOp(ledgerRec));
+        ops.push({ table: 'products', op: 'update', id: record.product_id, patch: { stock: existingSum - qty } });
+      }
+    }
+    // If this purchase was recorded as a supplier bill (supplier_id is only set when the
+    // bill increased suppliers.balance), reverse that payable in the SAME bundle.
+    if (record && record.supplier_id) {
+      const supRow = await localQueryOne<{ balance: number }>(
+        `SELECT balance FROM suppliers WHERE id = ?;`, [record.supplier_id]
+      );
+      const reverseAmount = Number(record.total_amount) || 0;
+      const nextBal = (supRow ? Number(supRow.balance) || 0 : 0) - reverseAmount;
+      ops.push({ table: 'suppliers', op: 'update', id: record.supplier_id, patch: { balance: nextBal } });
     }
     // Soft-delete (tombstone) the purchase row so the deletion propagates to all devices via
     // pull; a hard DELETE would never reach other devices' local mirrors.
-    ops.push({ table: 'purchase_records', op: 'update', id, patch: { deleted_at: now ? new Date(now).toISOString() : new Date().toISOString() } });
+    ops.push({ table: 'purchase_records', op: 'update', id, patch: { deleted_at: new Date(now).toISOString() } });
 
     await atomicWrite(ops, { operation_id: newOperationId(), action: 'delete_purchase_record' });
     if (ledgerRec) dispatchInventoryTxEvent(ledgerRec);

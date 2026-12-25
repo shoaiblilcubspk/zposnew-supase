@@ -74,4 +74,28 @@ export const suppliersService = {
   async getLedger(supplierId: string, _limit?: number, _offset?: number, _includeBills?: boolean): Promise<any[]> {
     return getSupplierTransactions(supplierId);
   },
+
+  /** Delete a supplier bill/transaction through the purchase-records reversal bundle. */
+  async deleteTransaction(transactionId: string): Promise<void> {
+    const { purchaseRecordsService } = await import('./purchaseRecordsService');
+    await purchaseRecordsService.delete(transactionId);
+  },
+
+  /** Update a supplier bill note/amount safely by reversing the old bill and posting the new one. */
+  async updateBill(billId: string, updates: { amount?: number; note?: string; date?: Date; userId?: string }): Promise<string> {
+    const { purchaseRecordsService } = await import('./purchaseRecordsService');
+    const { localQueryOne } = await import('../../data');
+    const record = await localQueryOne<any>(
+      `SELECT * FROM purchase_records WHERE id = ? AND deleted_at IS NULL;`, [billId]
+    );
+    if (!record || !record.supplier_id) throw new Error('Supplier bill not found.');
+    await purchaseRecordsService.delete(billId);
+    return this.recordBill({
+      supplierId: record.supplier_id,
+      amount: updates.amount !== undefined ? Number(updates.amount) : Number(record.total_amount) || 0,
+      note: updates.note !== undefined ? updates.note : record.notes,
+      date: updates.date || (record.purchased_at ? new Date(record.purchased_at) : new Date()),
+      userId: updates.userId || 'system',
+    });
+  },
 };

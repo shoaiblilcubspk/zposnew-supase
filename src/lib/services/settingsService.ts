@@ -7,7 +7,7 @@
  */
 
 import { AppSettings } from '../../types';
-import { localQueryOne, insertRow, updateRow } from '../../data';
+import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../data';
 import { mapSettings, toRemoteSettings } from './settingsMappers';
 import { DEVICE_LOCAL_SETTINGS_KEYS } from './settings/settingsHelper';
 import { cleanStorePhone } from './phoneSanitizer';
@@ -90,13 +90,18 @@ function readLocalPrefs(): Record<string, any> {
   return prefs;
 }
 
-async function upsertSingleton(table: 'store_settings' | 'receipt_settings', id: string, cols: Record<string, any>): Promise<void> {
+async function singletonOp(
+  ops: AtomicOp[],
+  table: 'store_settings' | 'receipt_settings',
+  id: string,
+  cols: Record<string, any>
+): Promise<void> {
   if (Object.keys(cols).length === 0) return;
   const existing = await localQueryOne<{ id: string }>(`SELECT id FROM ${table} WHERE id = ?;`, [id]);
   if (existing) {
-    await updateRow(table, id, cols);
+    ops.push({ table, op: 'update', id, patch: cols });
   } else {
-    await insertRow(table, { id, ...cols });
+    ops.push({ table, op: 'insert', row: { id, ...cols } });
   }
 }
 
@@ -120,11 +125,22 @@ export const settingsService = {
   },
 
   async update(updates: Partial<AppSettings>): Promise<void> {
-    // 1. Device-local keys -> localStorage only (Rule 12).
+    // 1. Device-local keys -> localStorage only (Rule 12). NEVER persist shareable keys
+    //    in pos_local_prefs — that would leak synced fields into a device-only store and
+    //    resurrect stale values after a cloud pull. Also scrub any legacy leaked keys.
     if (typeof localStorage !== 'undefined') {
       try {
-        const prefs = JSON.parse(localStorage.getItem('pos_local_prefs') || '{}');
-        const next = { ...prefs, ...updates };
+        const localOnly: Record<string, any> = {};
+        for (const key of DEVICE_LOCAL_SETTINGS_KEYS) {
+          if ((updates as any)[key] !== undefined) localOnly[key] = (updates as any)[key];
+        }
+        const next: Record<string, any> = {};
+        let prev: Record<string, any> = {};
+        try { prev = JSON.parse(localStorage.getItem('pos_local_prefs') || '{}'); } catch {}
+        for (const key of DEVICE_LOCAL_SETTINGS_KEYS) {
+          if (prev[key] !== undefined) next[key] = prev[key];
+        }
+        Object.assign(next, localOnly);
         localStorage.setItem('pos_local_prefs', JSON.stringify(next));
         if (updates.theme) localStorage.setItem('theme', updates.theme);
         if (typeof updates.posGridColumns === 'number') localStorage.setItem('pos_grid_columns', String(updates.posGridColumns));
@@ -132,12 +148,17 @@ export const settingsService = {
       } catch {}
     }
 
-    // 2. Shared keys -> store_settings / receipt_settings singleton rows (synced).
+    // 2. Shared keys -> store_settings / receipt_settings in ONE atomic bundle so the two
+    //    synchronized rows can never diverge (a failure saves neither).
     const remote = toRemoteSettings(updates);
     delete remote.updated_at; // server trigger owns updated_at
     const { store, receipt } = splitRemote(remote);
-    await upsertSingleton('store_settings', STORE_ROW_ID, store);
-    await upsertSingleton('receipt_settings', RECEIPT_ROW_ID, receipt);
+    const ops: AtomicOp[] = [];
+    await singletonOp(ops, 'store_settings', STORE_ROW_ID, store);
+    await singletonOp(ops, 'receipt_settings', RECEIPT_ROW_ID, receipt);
+    if (ops.length > 0) {
+      await atomicWrite(ops, { operation_id: newOperationId(), action: 'update_settings' });
+    }
 
     // 3. 0ms UI reflection.
     try {

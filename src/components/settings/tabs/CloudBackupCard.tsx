@@ -17,6 +17,7 @@ export function CloudBackupCard() {
   const currentUser = useUsersStore(s => s.currentUser);
   const [config, setConfig] = useState<CloudBackupConfig>(getCloudBackupConfig());
   const [isUploading, setIsUploading] = useState(false);
+  const [password, setPassword] = useState('');
 
   // Permission-driven (admin default; overridable per user)
   if (!can(currentUser, 'manage_settings')) {
@@ -50,10 +51,14 @@ export function CloudBackupCard() {
   };
 
   const handleBackupNow = async () => {
+    if (password && password.length < 4) {
+      sonner.error('Backup password must be at least 4 characters.');
+      return;
+    }
     setIsUploading(true);
     sonner.loading('Generating encrypted database snapshot and uploading to Supabase bucket...');
     try {
-      const res = await uploadDatabaseToCloud();
+      const res = await uploadDatabaseToCloud(password || undefined);
       const nextConfig = getCloudBackupConfig();
       setConfig(nextConfig);
       sonner.dismissAll();
@@ -174,6 +179,22 @@ export function CloudBackupCard() {
           label="Include Photos"
           size="sm"
         />
+      </div>
+
+      <div className="max-w-md">
+        <label className="block text-[12px] font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+          Backup Password (optional)
+        </label>
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Leave blank to use this device's random secret"
+          className="w-full h-8 px-3 rounded bg-neutral-50 dark:bg-app border border-neutral-200 dark:border-white/[0.08] text-[13px] text-neutral-900 dark:text-white focus:outline-none focus:border-primary"
+        />
+        <p className="text-[11px] text-neutral-500 mt-1">
+          Set a password to restore this backup on another device (min 4 characters). Blank uses a device-local random secret.
+        </p>
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-neutral-200 dark:border-white/[0.08]">

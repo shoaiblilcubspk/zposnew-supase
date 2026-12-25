@@ -5,9 +5,8 @@
  */
 
 import { Product } from '../../types';
-import { localQueryOne, updateRow, insertRow } from '../../data';
+import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../data';
 import { safeRandomUUID } from '../crypto/uuid';
-import { variantStockHistoryService } from './variantStockHistoryService';
 
 export async function applyVariantStockMovement(params: {
   product: Product;
@@ -37,49 +36,71 @@ export async function applyVariantStockMovement(params: {
     v.id === variantId ? { ...v, stock: newVariantStock } : v
   );
 
-  await updateRow('products', product.id, {
-    variant_data_json: updatedVariantData.length > 0 ? JSON.stringify(updatedVariantData) : null,
-  });
+  // ONE atomic bundle: product variant_data_json cache + append-only variant_stock_history
+  // + purchase_records log (+ reactive dispatch after commit). A failure saves nothing.
+  const ledgerId = safeRandomUUID();
+  const label = params.variantLabel || variant.cardTitle || variant.option1 || '';
+  const ops: AtomicOp[] = [
+    {
+      table: 'products', op: 'update', id: product.id,
+      patch: {
+        variant_data_json: updatedVariantData.length > 0 ? JSON.stringify(updatedVariantData) : null,
+      },
+    },
+    {
+      table: 'variant_stock_history', op: 'insert',
+      row: {
+        id: ledgerId,
+        product_id: product.id,
+        variant_id: variantId,
+        variant_label: label || null,
+        change_qty: Number(changeQty) || 0,
+        type: params.type,
+        reference_id: params.referenceId || null,
+        note: params.note || null,
+        balance_after: newVariantStock,
+        cashier_name: params.cashierName || 'System',
+      },
+    },
+  ];
 
-  await variantStockHistoryService.create({
-    productId: product.id,
-    variantId,
-    variantLabel: params.variantLabel || variant.cardTitle || variant.option1,
-    changeQty,
-    type: params.type,
-    referenceId: params.referenceId,
-    note: params.note,
-    balanceAfter: newVariantStock,
-    cashierName: params.cashierName || 'System',
-  } as any);
-
+  let purchaseId: string | null = null;
+  let nowIso = '';
+  let vCost = variant.cost || product.cost || 0;
+  let vPrice = variant.price || product.price || 0;
   if (changeQty !== 0 && (params.type === 'adjustment' || params.type === 'initial' || params.type === 'purchase')) {
-    const purchaseId = safeRandomUUID();
-    const nowIso = (params.createdAt || new Date()).toISOString();
-    const label = params.variantLabel || variant.cardTitle || variant.option1 || '';
-    const vCost = variant.cost || product.cost || 0;
-    const vPrice = variant.price || product.price || 0;
+    purchaseId = safeRandomUUID();
+    nowIso = (params.createdAt || new Date()).toISOString();
     const recordType = changeQty > 0 ? 'Stock IN' : 'Adjustment';
-    await insertRow('purchase_records', {
-      id: purchaseId,
-      type: recordType,
-      product_id: product.id,
-      product_name: product.name,
-      sku: variant.sku || product.sku || null,
-      variant_id: variantId,
-      variant_label: label,
-      quantity: changeQty,
-      cost_price: vCost,
-      retail_price: vPrice,
-      total_amount: Math.abs(changeQty) * vCost,
-      supplier: product.supplier || (changeQty > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
-      added_by: params.cashierName || 'System',
-      notes: params.note || (changeQty > 0 ? `Variant Stock Added (${label})` : `Variant Stock Reduced (${label})`),
-      purchased_at: nowIso,
-      created_at: nowIso,
-      updated_at: nowIso,
+    ops.push({
+      table: 'purchase_records', op: 'insert',
+      row: {
+        id: purchaseId,
+        type: recordType,
+        product_id: product.id,
+        product_name: product.name,
+        sku: variant.sku || product.sku || null,
+        variant_id: variantId,
+        variant_label: label || null,
+        quantity: changeQty,
+        cost_price: vCost,
+        retail_price: vPrice,
+        total_amount: Math.abs(changeQty) * vCost,
+        supplier: product.supplier || (changeQty > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
+        added_by: params.cashierName || 'System',
+        notes: params.note || (changeQty > 0 ? `Variant Stock Added (${label})` : `Variant Stock Reduced (${label})`),
+        purchased_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+      },
     });
+  }
+
+  await atomicWrite(ops, { operation_id: newOperationId(), action: 'variant_stock_adjust' });
+
+  if (purchaseId) {
     try {
+      const recordType = changeQty > 0 ? 'Stock IN' : 'Adjustment';
       const { useInventoryStore } = await import('../../stores');
       useInventoryStore.getState().addPurchaseRecord({
         id: purchaseId,
@@ -96,7 +117,7 @@ export async function applyVariantStockMovement(params: {
         addedBy: params.cashierName || 'System',
         notes: params.note || (changeQty > 0 ? `Variant Stock Added (${label})` : `Variant Stock Reduced (${label})`),
         date: new Date(nowIso),
-        type: recordType,
+        type: recordType as any,
       });
     } catch {}
   }

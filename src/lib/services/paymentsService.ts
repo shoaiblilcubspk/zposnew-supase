@@ -210,15 +210,24 @@ export async function getAllStandalonePayments(): Promise<any[]> {
      WHERE sale_id IS NULL
      ORDER BY created_at DESC;`
   ).catch(() => [] as any[]);
-  return rows.map((r: any) => ({
-    id: r.id,
-    customerId: undefined,
-    supplierId: undefined,
-    amount: Number(r.amount) || 0,
-    method: r.mode_code || 'cash',
-    paymentType: r.mode_code || 'cash',
-    direction: 'in',
-    note: r.reference,
-    createdAt: r.created_at ? new Date(r.created_at) : new Date(),
-  }));
+  return rows.map((r: any) => {
+    const ref = String(r.reference || '');
+    const amount = Number(r.amount) || 0;
+    const customerMatch = ref.match(/^Customer (?:Payment|Refund):\s*(.+)$/);
+    const supplierMatch = ref.match(/^Supplier Payment:\s*(.+)$/);
+    const customerId = customerMatch ? customerMatch[1].trim() : undefined;
+    const supplierId = supplierMatch ? supplierMatch[1].trim() : undefined;
+    const isRefund = /^Customer Refund:/.test(ref);
+    return {
+      id: r.id,
+      customerId,
+      supplierId,
+      amount,
+      method: r.mode_code || 'cash',
+      paymentType: r.mode_code || 'cash',
+      direction: amount < 0 || isRefund ? 'out' : 'in',
+      note: r.reference,
+      createdAt: r.created_at ? new Date(r.created_at) : new Date(),
+    };
+  });
 }

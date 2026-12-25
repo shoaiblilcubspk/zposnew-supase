@@ -11,7 +11,8 @@
 
 ## 0. What you end up with
 - A Supabase project containing the **complete schema** (all tables, RLS, RPCs, the
-  `product-images` storage bucket, and generic seeds) built purely from `supabase/migrations/*`.
+  `product-images` and private `pos-backups` storage buckets + policies, and generic seeds)
+  built purely from `supabase/migrations/*`.
 - The app booting, pulling from the cloud, and usable with the default admin login.
 - Everything reproducible: re-running the migration on an empty project rebuilds the whole system.
 
@@ -56,9 +57,11 @@ If the shop has no project yet, create one via the Management API:
 ```
 node scripts/setup-supabase.mjs
 ```
-This creates/configures the project (region from `SUPABASE_PROJECT_REGION`) and writes the
-resulting URL/keys back into `.env.local`. If you already created the project in the dashboard,
-skip this and just fill `.env.local` (Section 2).
+This creates/configures the project (region from `SUPABASE_PROJECT_REGION`, default
+`ap-south-1`), provisions the `pos-backups` bucket + storage policies, writes the resulting
+URL/keys back into `.env.local`, and then runs the numbered migrations automatically
+(idempotent). If you already created the project in the dashboard, skip this and just fill
+`.env.local` (Section 2).
 
 ---
 
@@ -88,7 +91,8 @@ node scripts/supabase-migrate.mjs --status
 - **RLS**: enabled on every table with an `anon/authenticated` policy (single-shop model).
 - **Atomic Action Bundles**: `bundle_operations` (idempotency ledger) + `apply_bundle(text,text,jsonb)`
   RPC — the ONLY cloud write path for multi-table actions (AGENTS.md §1.5).
-- **Storage**: private `product-images` bucket + scoped storage policies (migration 0009).
+- **Storage**: private `product-images` bucket + scoped storage policies (migration 0009) and
+  private `pos-backups` bucket + scoped storage policies (migration 0029).
 - **Images & avatars**: all images (product, bundle, staff avatar) are content-addressed —
   uploaded once to the `product-images` bucket, stored as a SHA-256 hash on the row
   (`products.image_hash`, `product_images`, `staff_users.avatar`), resolved for display via one
@@ -148,6 +152,17 @@ worker. The header sync indicator shows real pending/failed/synced state from th
 - The **primary backup is Supabase itself** (source of truth); `.zpos` is for offline/portable copies.
 
 ---
+
+## 9c. Security boundary (read before going live)
+- Staff login is **app-level** (SQLite password hash compare). The client uses the Supabase
+  ANON key with no Supabase Auth user session, so single-shop business tables and the
+  `product-images` / `pos-backups` buckets are accessible to anyone holding the shipped anon key.
+- In place today: `_migrations` RLS with a `service_role`-only policy (no anon/authenticated access),
+  read-only `sequence_registry`, per-device random backup secret / user-chosen backup password,
+  and `apply_bundle` denial of infra tables. Full row-level security per staff user requires
+  migrating to Supabase Auth sessions (plan Section 6.5).
+- Never share the anon key publicly outside the app; treat the Supabase project URL+anon key
+  as shop-scoped credentials.
 
 ## 10. Golden rules for every shop (AGENTS.md §1.6)
 1. **No per-shop patches.** No shop name/id/catalog/prefix/keys in source. Fixes are generic.

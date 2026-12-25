@@ -182,6 +182,23 @@
 - **store_settings.store_phone**: cleans trailing float decimals (`.0`) caused by numeric coercion
   and restores leading national zero for 10-digit mobile numbers. Protected in settingsService and mappers.
 
+### Clone schema parity & security hardening (0029)
+- **products.topping_ids_json**: product→topping associations are now a synced column written
+  inside the product create/update bundle (previously device localStorage only). Local schema
+  mirrors the column + ALTER migration for existing databases; `productToppingsService` reads/writes
+  the DB column (legacy localStorage values are only a read fallback).
+- **Storage bucket `pos-backups`** (private) + scoped storage policies are now provisioned by a
+  numbered migration, so `supabase/migrations/*` alone (or `MASTER_SCHEMA.sql`) builds the complete
+  schema including cloud/local backup support.
+- **RLS on infra tables**: `_migrations` has RLS enabled with a `service_role`-only SELECT
+  policy (`migrations_service_role_read`, migration 0030) so anon/authenticated have zero
+  access (Management API / service role only); `sequence_registry` has RLS enabled with a
+  read-only SELECT policy for anon/authenticated (apply_bundle reads it; anon cannot modify it).
+- **Security boundary (honest limitation)**: staff login is app-level; the client uses the ANON
+  key with no Supabase Auth session, so single-shop business tables use permissive anon policies
+  and storage buckets are anon-writable by anyone holding the shipped anon key. This is a known
+  design limitation; hardening requires Supabase Auth + device sessions.
+
 ### Repair safety net (0015)
 - **repair_quarantine**: `id`, `table_name`, `row_id`, `payload` (jsonb), `reason`, `created_at`.
   RLS enabled with `anon/authenticated` all-access. `scripts/repair-halfsaved.mjs` moves

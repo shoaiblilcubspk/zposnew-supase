@@ -73,6 +73,7 @@ function mapItemRow(r: any): CartItem {
     discountType: 'fixed',
     subtotal: Number(r.total_price) || 0,
     selectedVariantId: r.variant_id || undefined,
+    refundedQuantity: 0,
   };
 }
 
@@ -92,7 +93,7 @@ export async function getSaleById(id: string): Promise<Sale | null> {
   if (!saleRow) return null;
 
   const [itemRows, paymentRows] = await Promise.all([
-    localQuery<any>(`${ITEM_SELECT} WHERE si.sale_id = ?;`, [id]),
+    localQuery<any>(`${ITEM_SELECT} WHERE si.sale_id = ? ORDER BY si.created_at ASC, si.id ASC;`, [id]),
     localQuery<any>(`${PAYMENT_SELECT} WHERE p.sale_id = ?;`, [id]),
   ]);
 
@@ -110,7 +111,7 @@ export async function batchHydrateSaleItems(saleRows: any[]): Promise<Sale[]> {
   const placeholders = saleIds.map(() => '?').join(',');
 
   const [itemRows, paymentRows] = await Promise.all([
-    localQuery<any>(`${ITEM_SELECT} WHERE si.sale_id IN (${placeholders});`, saleIds),
+    localQuery<any>(`${ITEM_SELECT} WHERE si.sale_id IN (${placeholders}) ORDER BY si.created_at ASC, si.id ASC;`, saleIds),
     localQuery<any>(`${PAYMENT_SELECT} WHERE p.sale_id IN (${placeholders});`, saleIds),
   ]);
 

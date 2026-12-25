@@ -30,6 +30,23 @@ export async function commitLocalSale(
   const operation_id = operationId ?? newOperationId();
   const isDraft = saleInput.status === 'pending' || Boolean(saleInput.notes?.includes('DRAFT_SALE'));
 
+  // Validation BEFORE any write — a malformed sale fails with zero partial state.
+  const isSplit = saleInput.paymentMethod === 'split';
+  if (isSplit) {
+    const splits = saleInput.splitPayments || [];
+    if (splits.length === 0) throw new Error('Split payment requires at least one payment line.');
+    if (splits.some((p: any) => !(Number(p.amount) > 0))) {
+      throw new Error('Every split payment amount must be greater than zero.');
+    }
+    const splitSum = splits.reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
+    if (Math.abs(splitSum - Number(saleInput.total || 0)) > 0.01) {
+      throw new Error(`Split payments total (${splitSum}) must match the bill total (${Number(saleInput.total || 0)}).`);
+    }
+  }
+  if (saleInput.paymentMethod === 'credit' && !saleInput.customerId) {
+    throw new Error('Credit sales require a selected customer.');
+  }
+
   const sale: Sale = {
     ...saleInput,
     id,
@@ -100,8 +117,24 @@ export async function commitLocalSale(
   //    (before any write) and compute the new stock cache in-memory from the deltas.
   const stockDelta = new Map<string, number>();     // productId -> net qty change this sale
   const baselineByProduct = new Map<string, number>();
+  const productMeta = new Map<string, { tracked: boolean; name: string }>();
+  const loadMeta = async (productId: string, fallbackName: string) => {
+    if (productMeta.has(productId)) return productMeta.get(productId)!;
+    const p = await localQueryOne<{ track_inventory: number; is_service: number; name: string }>(
+      `SELECT track_inventory, is_service, name FROM products WHERE id = ?;`, [productId]
+    );
+    const meta = {
+      tracked: Boolean(p) && Number(p!.track_inventory) !== 0 && Number(p!.is_service) !== 1,
+      name: p?.name || fallbackName,
+    };
+    productMeta.set(productId, meta);
+    return meta;
+  };
 
   for (const item of saleItems) {
+    if (!(Number(item.quantity) > 0)) {
+      throw new Error(`Invalid quantity for "${item.name}".`);
+    }
     ops.push({
       table: 'sale_items',
       op: 'insert',
@@ -120,6 +153,9 @@ export async function commitLocalSale(
     });
 
     if (!isDraft && item.productId) {
+      const meta = await loadMeta(item.productId, item.name);
+      if (!meta.tracked) continue; // services / non-inventory items never move stock
+
       // Seed an INITIAL baseline the first time a product is touched by the ledger so the
       // computed stock stays correct for products whose stock was set directly (e.g. import).
       if (!baselineByProduct.has(item.productId)) {
@@ -177,17 +213,27 @@ export async function commitLocalSale(
   }
 
   // Recompute authoritative stock cache from ledger truth (existing sum + this sale's deltas).
+  // Also enforce the no-negative-stock rule (same as checkout) at the service boundary.
+  const allowNegativeRow = await localQueryOne<{ allow_negative_stock: number }>(
+    `SELECT allow_negative_stock FROM store_settings LIMIT 1;`
+  );
+  const allowNegativeStock = Number(allowNegativeRow?.allow_negative_stock) === 1;
   for (const [prodId, delta] of stockDelta) {
     const balRow = await localQueryOne<{ bal: number }>(
       `SELECT COALESCE(SUM(quantity), 0) as bal FROM inventory_ledger WHERE product_id = ?;`,
       [prodId]
     );
     const existingSum = balRow ? Number(balRow.bal) : 0;
-    ops.push({ table: 'products', op: 'update', id: prodId, patch: { stock: existingSum + delta } });
+    const nextStock = existingSum + delta;
+    if (!isDraft && !allowNegativeStock && nextStock < 0) {
+      const name = productMeta.get(prodId)?.name || prodId;
+      throw new Error(`Insufficient stock for "${name}" (available ${existingSum}).`);
+    }
+    ops.push({ table: 'products', op: 'update', id: prodId, patch: { stock: nextStock } });
   }
 
   // 3. Payment record(s) (append-only). Per-mode totals derive from SUM(payments.amount).
-  if (sale.splitPayments && sale.splitPayments.length > 0) {
+  if (isSplit && sale.splitPayments && sale.splitPayments.length > 0) {
     for (const sp of sale.splitPayments) {
       ops.push({
         table: 'payments',

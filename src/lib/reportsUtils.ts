@@ -13,23 +13,33 @@ export const getItemCOGS = (item: any): { cost: number; isEstimated: boolean } =
   return { cost: 0, isEstimated: true };
 };
 
+function num(v: any): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export function getEffectiveTotal(sale: any): number {
+  if (!sale) return 0;
   if (sale.status === 'refunded' || sale.status === 'deleted') return 0;
-  if (sale.status === 'partially_refunded') return (sale.total || 0) - (sale.refundedAmount || 0);
-  return sale.total || 0;
+  if (sale.status === 'partially_refunded') return num(sale.total) - num(sale.refundedAmount);
+  return num(sale.total);
 }
 
 export function netItemQty(item: any): number {
-  const base = item?.weight ? Number(item.weight) : (Number(item?.quantity) || 0);
-  return base - (Number(item?.refundedQuantity) || 0);
+  const base = item?.weight ? num(item.weight) : num(item?.quantity);
+  return base - num(item?.refundedQuantity);
 }
 
 export function getItemRevenue(item: any, sale: Sale): number {
-  const extraChargesTotal = (sale.extraCharges || []).reduce((sum: number, c: any) => sum + (Number(c.amount) || 0), 0);
-  const netBillTotal = (getEffectiveTotal(sale)) - (Number(sale.taxAmount) || 0) - extraChargesTotal;
-  const saleItemsSubtotal = sale.items?.reduce((sum: number, i: any) => sum + (Number(i.subtotal) || 0), 0) || 0;
-  const distributionRatio = saleItemsSubtotal > 0 ? netBillTotal / saleItemsSubtotal : 1;
-  return (Number(item.subtotal) || 0) * distributionRatio;
+  const extraChargesTotal = (sale.extraCharges || []).reduce((sum: number, c: any) => sum + num(c.amount), 0);
+  const netBillTotal = getEffectiveTotal(sale) - num(sale.taxAmount) - extraChargesTotal;
+  const saleItemsSubtotal = sale.items?.reduce((sum: number, i: any) => sum + num(i.subtotal), 0) || 0;
+  const distributionRatio = saleItemsSubtotal > 0 ? netBillTotal / saleItemsSubtotal : 0;
+  const lineSubtotal = num(item.subtotal);
+  const refundedRatio = num(item.quantity) > 0
+    ? Math.max(0, num(item.quantity) - num(item.refundedQuantity)) / num(item.quantity)
+    : 1;
+  return lineSubtotal * distributionRatio * refundedRatio;
 }
 
 export const isDraftSale = (sale: any) =>

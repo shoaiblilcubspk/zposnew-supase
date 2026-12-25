@@ -1,5 +1,4 @@
-import { productsService, generateId, productToppingsService, applyVariantStockMovement } from '../../../lib/services';
-import { stockHistoryService } from '../../../lib/services/stockHistoryService';
+import { productsService } from '../../../lib/services';
 import { sonner } from '../../../lib/sonner';
 import { useProductsStore } from '../../../stores';
 import { resolveActorName } from '../../../lib/auth/actor';
@@ -23,7 +22,6 @@ export async function performSave(ctx: DetailCtx) {
 
   try {
     const isInfinity = ctx.formData.trackInventory === false;
-    const wasInfinity = ctx.product.trackInventory === false || (ctx.product.stock || 0) >= 990000;
 
     const now = new Date();
     const newCost = parseFloat(ctx.formData.cost) || 0;
@@ -45,68 +43,12 @@ export async function performSave(ctx: DetailCtx) {
       isService: ctx.formData.isService,
       requireSerial: ctx.formData.requireSerial,
       productType: ctx.formData.productType,
+      toppingIds: (ctx as any).toppingIds || [],
       updatedAt: now,
     };
 
-    if (!isInfinity && wasInfinity) {
-      const histId = generateId();
-      const histEntry = {
-        id: histId,
-        productId: ctx.product.id,
-        changeQty: updatedProduct.stock,
-        type: 'stock_in' as const,
-        referenceId: 'INITIAL_STOCK',
-        note: 'Inventory Tracking Enabled (Initial Balance)',
-        balanceAfter: updatedProduct.stock,
-        cashierName: resolveActorName(ctx.profile),
-        createdAt: now
-      };
-      await stockHistoryService.create(histEntry as any);
-    } else if (!isInfinity && !wasInfinity) {
-      const oldStock = ctx.product.stock || 0;
-      const newStockVal = updatedProduct.stock || 0;
-      if (oldStock !== newStockVal) {
-        const diffStock = newStockVal - oldStock;
-        const adjHistId = generateId();
-        const adjHistEntry = {
-          id: adjHistId,
-          productId: ctx.product.id,
-          changeQty: diffStock,
-          type: 'adjustment' as const,
-          referenceId: 'MANUAL_EDIT',
-          note: `Direct Stock Edit via Form (${oldStock} → ${newStockVal})`,
-          balanceAfter: newStockVal,
-          cashierName: resolveActorName(ctx.profile),
-          createdAt: now
-        };
-        await stockHistoryService.create(adjHistEntry as any);
-      }
-
-      const savedVariantData = ctx.variantData || [];
-      for (const vd of savedVariantData) {
-        if (!vd.id) continue;
-        const oldVd = (ctx.product.variantData || []).find((v: any) => v.id === vd.id);
-        const oldVariantStock = oldVd?.stock ?? 0;
-        const newVariantStock = vd.stock ?? 0;
-        if (oldVariantStock !== newVariantStock) {
-          await applyVariantStockMovement({
-            product: ctx.product,
-            variantId: vd.id,
-            variantLabel: `${vd.option1 || ''}${vd.option2 ? ` / ${vd.option2}` : ''}`,
-            changeQty: newVariantStock - oldVariantStock,
-            type: 'adjustment',
-            referenceId: 'MANUAL_EDIT',
-            note: `Direct Variant Stock Edit (${oldVariantStock} → ${newVariantStock})`,
-            cashierName: resolveActorName(ctx.profile),
-            createdAt: now
-          });
-        }
-      }
-    }
-
     const actorName = resolveActorName(ctx.profile);
     const saved = await productsService.update(ctx.product.id, updatedProduct, actorName);
-    await productToppingsService.setByProduct(ctx.product.id, (ctx as any).toppingIds || []);
     useProductsStore.getState().updateProduct({ ...updatedProduct, ...saved });
     sonner.success('Product updated successfully');
     ctx.setIsEditMode(false);

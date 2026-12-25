@@ -59,11 +59,43 @@ function buildUpsert(table: SyncedTable, row: Record<string, any>, appendOnly: b
       params,
     };
   }
-  // Server wins: replace the whole row (id is PK). operation_id UNIQUE stays consistent.
+  // Server wins for synced rows, but use a proper UPSERT (not INSERT OR REPLACE which
+  // deletes+reinserts) and never touch columns absent from the server payload.
+  const updates = cols.filter((c) => c !== 'id').map((c) => `${c} = excluded.${c}`).join(', ');
+  if (!updates) {
+    return {
+      sql: `INSERT OR IGNORE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
+      params,
+    };
+  }
   return {
-    sql: `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
+    sql: `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders}) ON CONFLICT(id) DO UPDATE SET ${updates}`,
     params,
   };
+}
+
+/** IDs with unsynced local mutations (pending/error/failed bundles) that pull MUST NOT clobber. */
+async function getProtectedIds(table: SyncedTable): Promise<Set<string>> {
+  const ids = new Set<string>();
+  try {
+    const rows = await runExclusiveTransaction(async (tx) =>
+      tx.query<{ table_name: string; operation_type: string; payload: string }>(
+        `SELECT table_name, operation_type, payload FROM sync_queue WHERE status IN ('pending','error','failed')`
+      )
+    );
+    for (const q of rows || []) {
+      let payload: any;
+      try { payload = JSON.parse(q.payload); } catch { continue; }
+      if (q.operation_type === 'bundle') {
+        for (const r of (payload?.rows || [])) {
+          if (r?.table === table && r?.payload?.id) ids.add(String(r.payload.id));
+        }
+      } else if (q.table_name === table && payload?.id) {
+        ids.add(String(payload.id));
+      }
+    }
+  } catch {}
+  return ids;
 }
 
 /** Coerce JS/JSON values to SQLite-storable primitives (booleans->0/1, objects->JSON text). */
@@ -80,6 +112,7 @@ async function pullTable(table: SyncedTable): Promise<number> {
   const col = cursorColumn(table);
   const appendOnly = APPEND_ONLY_TABLES.includes(table);
   const cursor = await getCursor(table);
+  const protectedIds = appendOnly ? new Set<string>() : await getProtectedIds(table);
 
   let pulled = 0;
   let from = 0;
@@ -102,6 +135,14 @@ async function pullTable(table: SyncedTable): Promise<number> {
 
     await runExclusiveTransaction(async (tx) => {
       for (const row of data) {
+        const rowId = String((row as any).id ?? '');
+        if (!appendOnly && rowId && protectedIds.has(rowId)) {
+          // Keep the local unsynced edit; its bundle push will converge the server row,
+          // and the cursor must still advance so we don't refetch this page forever.
+          const rowTs = (row as any)[col];
+          if (rowTs && (!maxTs || new Date(rowTs).getTime() > new Date(maxTs).getTime())) maxTs = rowTs;
+          continue;
+        }
         const { sql, params } = buildUpsert(table, row as Record<string, any>, appendOnly);
         await tx.execute(sql, params);
         const rowTs = (row as any)[col];

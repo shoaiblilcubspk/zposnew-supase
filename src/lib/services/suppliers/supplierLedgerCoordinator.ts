@@ -44,7 +44,8 @@ export async function recordSupplierBill(params: RecordBillParams): Promise<stri
   const supplierId = params.supplierId || (params as any).supplier_id;
   if (!supplierId) throw new Error('Supplier ID is required to record bill');
   const billId = params.referenceId || safeRandomUUID();
-  const amount = Number(params.amount) || 0;
+  const amount = Number(params.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Supplier bill amount must be a positive number.');
   const newBal = await nextSupplierBalance(supplierId, amount); // payable increases
 
   // ONE bundle: supplier balance (non-additive) + purchase_records log row.
@@ -76,7 +77,8 @@ export async function recordSupplierPayment(params: RecordPaymentParams): Promis
   const supplierId = params.supplierId || (params as any).supplier_id;
   if (!supplierId) throw new Error('Supplier ID is required to record payment');
   const paymentId = params.referenceId || safeRandomUUID();
-  const amount = Number(params.amount) || 0;
+  const amount = Number(params.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Supplier payment amount must be a positive number.');
   const paymentMode = params.paymentMode || (params as any).payment_type || (params as any).paymentMethod || 'cash';
   const newBal = await nextSupplierBalance(supplierId, -amount); // payable decreases
 

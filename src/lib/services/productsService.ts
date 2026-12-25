@@ -50,21 +50,13 @@ export const productsService = {
     await bulkUpdateProducts(ids, updates, userId);
   },
 
-  async adjustStock(id: string, delta: number, note: string = 'Adjustment'): Promise<void> {
+  async adjustStock(id: string, delta: number, _note: string = 'Adjustment'): Promise<void> {
     const product = await getProductById(id);
-    if (!product) return;
-    const newStock = (product.stock || 0) + delta;
-    await updateProduct(id, { stock: newStock });
-    // Record stock history in the mirror (synced) for history views.
-    try {
-      const { stockHistoryService } = await import('./stockHistoryService');
-      await stockHistoryService.create({
-        productId: id,
-        changeQty: delta,
-        type: 'adjustment',
-        note,
-        balanceAfter: newStock,
-      } as any);
-    } catch {}
+    if (!product) throw new Error(`Product ${id} not found.`);
+    const d = Number(delta);
+    if (!Number.isFinite(d) || d === 0) throw new Error('Stock adjustment must be a non-zero number.');
+    // updateProduct writes inventory_ledger + purchase_records inside its atomic bundle
+    // using the authoritative ledger balance (no separate non-atomic history write).
+    await updateProduct(id, { stock: (product.stock || 0) + d });
   },
 };

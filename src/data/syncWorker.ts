@@ -142,8 +142,18 @@ async function pushTableWrite(
   payload: Record<string, any>
 ): Promise<void> {
   if (op === 'delete') {
-    const { error } = await supabase.from(table).delete().eq('id', payload.id);
-    if (error) throw error;
+    // §1.7.5: a hard DELETE never reaches other devices (pull only upserts). Convert legacy
+    // delete entries into a tombstone UPDATE so the deletion propagates everywhere.
+    const nowIso = new Date().toISOString();
+    let res = await supabase.from(table).update({ deleted_at: nowIso }).eq('id', payload.id);
+    if (res.error) {
+      // Tables without deleted_at use the active/is_active soft-delete flag.
+      res = await supabase.from(table).update({ active: 0 }).eq('id', payload.id);
+      if (res.error) {
+        res = await supabase.from(table).update({ is_active: 0 }).eq('id', payload.id);
+        if (res.error) throw res.error;
+      }
+    }
     return;
   }
   const appendOnly = APPEND_ONLY_TABLES.includes(table as SyncedTable);

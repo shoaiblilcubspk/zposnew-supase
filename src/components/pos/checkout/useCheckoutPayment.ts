@@ -84,7 +84,7 @@ export function useCheckoutPayment({
         if (pid) ids.add(pid);
         const addons = (it as any).addonItems || [];
         for (const a of addons) {
-          const aid = a.addon?.id || a.productId || a.id;
+          const aid = a.addon?.addonProductId || a.addon?.productId || a.productId;
           if (aid) ids.add(aid);
         }
       }
@@ -96,20 +96,82 @@ export function useCheckoutPayment({
         if (p) {
           useProductsStore.getState().updateProduct(p);
         }
-      } catch { /* ignore */ }
+      } catch (e) {
+        console.warn('[checkout] product store refresh failed for', id, e);
+      }
     }
   };
 
   const { isProcessing, guardedAction: handlePayment } = useActionGuard(async () => {
     try {
+      if (!checkoutCartItems || checkoutCartItems.length === 0) {
+        throw new Error('Cart is empty — add at least one item.');
+      }
+
+      // ── Payment validations (fail BEFORE any write) ──────────────────────────
+      if (paymentMethod === 'split') {
+        const a = parseFloat(splitAmountA) || 0;
+        const b = parseFloat(splitAmountB) || 0;
+        if (!(a > 0) || !(b > 0)) {
+          throw new Error('Both split payment amounts must be greater than zero.');
+        }
+        if (Math.abs((a + b) - finalTotal) > 0.01) {
+          throw new Error(`Split payment total (${(a + b).toFixed(2)}) must equal the bill total (${finalTotal.toFixed(2)}).`);
+        }
+      }
+      if (paymentMethod === 'cash') {
+        const paid = parseFloat(amountPaid) || 0;
+        if (paid + 0.001 < finalTotal) {
+          throw new Error('Cash received is less than the bill total.');
+        }
+      }
+      if (paymentMethod === 'credit') {
+        if (!appSettings.enableCreditSales) {
+          throw new Error('Credit sales are disabled in settings.');
+        }
+        if (!appSelectedCustomer?.id) {
+          throw new Error('Select a customer before recording a credit sale.');
+        }
+        const role = profile?.role || 'cashier';
+        if (role === 'cashier' && !appSettings.cashierCanCredit) {
+          throw new Error('Cashier credit sales are disabled in settings.');
+        }
+        const limit = Number(appSelectedCustomer.creditLimit) || 0;
+        const balance = Number(appSelectedCustomer.balance ?? appSelectedCustomer.creditUsed ?? 0) || 0;
+        if (limit > 0 && !appSettings.allowCreditOverLimit && balance + finalTotal > limit + 0.01) {
+          throw new Error(`Credit limit exceeded: limit ${limit}, outstanding ${balance}, this bill ${finalTotal}.`);
+        }
+      }
+
+      // ── Stock ceiling (aggregated per product, including add-on quantities) ──
       if (!appSettings.allowNegativeStock) {
+        const liveById = new Map(appProducts.map(p => [p.id, p]));
+        const needed = new Map<string, { qty: number; name: string }>();
+        const track = (prodId: string, qty: number, name: string) => {
+          if (!prodId || !(qty > 0)) return;
+          const live = liveById.get(prodId);
+          if (live && (live.trackInventory === false || live.isService)) return;
+          const cur = needed.get(prodId) || { qty: 0, name };
+          cur.qty += qty;
+          needed.set(prodId, cur);
+        };
         for (const item of checkoutCartItems) {
-          if (item.product?.trackInventory && item.quantity > 0) {
-            const live = appProducts.find(p => p.id === item.product?.id);
-            const avail = live ? live.stock : (item.product?.stock ?? 0);
-            if (item.quantity > avail) {
-              throw new Error(`Cannot save: ${item.product?.name} has only ${avail} in stock but cart has ${item.quantity}.`);
-            }
+          const prod = item.product || {};
+          const pid = prod.id || item.productId;
+          const qty = Math.abs(Number(item.quantity) || 0);
+          track(pid, qty, prod.name || item.name || 'Item');
+          for (const a of (item.addonItems || [])) {
+            const aid = a.addon?.addonProductId || a.addon?.id || a.productId;
+            const aQty = (Number(a.quantity) || 0) * qty;
+            track(aid, aQty, a.addon?.name || a.name || prod.name || 'Add-on');
+          }
+        }
+        for (const [pid, info] of needed) {
+          const live = liveById.get(pid);
+          const avail = live ? Number(live.stock) || 0 : undefined;
+          if (avail === undefined) continue;
+          if (info.qty > avail + 1e-9) {
+            throw new Error(`Cannot save: ${info.name} has only ${avail} in stock but cart needs ${info.qty}.`);
           }
         }
       }

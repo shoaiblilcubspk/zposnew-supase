@@ -31,10 +31,39 @@ export async function editSale(
 
   const oldSale = await localQueryOne<any>(`SELECT * FROM sales WHERE id = ?;`, [oldSaleId]);
   if (!oldSale) throw new Error(`Sale ${oldSaleId} not found.`);
-  const oldItems = await localQuery<any>(`SELECT * FROM sale_items WHERE sale_id = ?;`, [oldSaleId]);
-  const oldPayments = await localQuery<any>(`SELECT * FROM payments WHERE sale_id = ?;`, [oldSaleId]);
-
+  if (oldSale.status !== 'completed') {
+    throw new Error(`Only completed sales can be edited (current status: "${oldSale.status}").`);
+  }
   const upd = updatedSale as any;
+  const updSplit = upd.splitPayments || (updatedSale as any).splitPayments || [];
+  if ((updatedSale.paymentMethod as string) === 'split') {
+    if (!Array.isArray(updSplit) || updSplit.length === 0) {
+      throw new Error('Split payment requires at least one payment line.');
+    }
+    if (updSplit.some((p: any) => !(Number(p.amount) > 0))) {
+      throw new Error('Every split payment amount must be greater than zero.');
+    }
+    const splitSum = updSplit.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
+    if (Math.abs(splitSum - Number(updatedSale.total || 0)) > 0.01) {
+      throw new Error(`Split payments total (${splitSum}) must match the bill total (${Number(updatedSale.total || 0)}).`);
+    }
+  }
+  if (updatedSale.paymentMethod === 'credit' && !updatedSale.customerId) {
+    throw new Error('Credit sales require a selected customer.');
+  }
+  const oldItems = await localQuery<any>(`SELECT * FROM sale_items WHERE sale_id = ?;`, [oldSaleId]);
+  const oldPayments = await localQuery<any>(`SELECT * FROM payments WHERE sale_id = ? AND amount > 0;`, [oldSaleId]);
+  const editProductCache = new Map<string, { tracked: boolean }>();
+  const isTrackedProduct = async (productId: string): Promise<boolean> => {
+    if (editProductCache.has(productId)) return editProductCache.get(productId)!.tracked;
+    const prod = await localQueryOne<{ track_inventory: number; is_service: number }>(
+      `SELECT track_inventory, is_service FROM products WHERE id = ?;`, [productId]
+    );
+    const tracked = Boolean(prod) && Number(prod!.track_inventory) !== 0 && Number(prod!.is_service) !== 1;
+    editProductCache.set(productId, { tracked });
+    return tracked;
+  };
+
   const newSaleId: string = upd.id && upd.id !== oldSaleId ? upd.id : safeRandomUUID();
   const keepInvoice: string = oldSale.invoice_number;
   const editWatermark = `*** EDITED FROM INV #${oldSale.invoice_number} ***`;
@@ -79,7 +108,8 @@ export async function editSale(
   // 2. Reverse old items -> append IN ledger rows (never delete the immutable items).
   for (const it of oldItems) {
     if (!it.product_id) continue;
-    const qty = Number(it.quantity) || 1;
+    const qty = Number(it.quantity) || 0;
+    if (qty <= 0 || !(await isTrackedProduct(it.product_id))) continue;
     const rec: InventoryTxRecord = {
       id: `itx_edit_rev_${oldSaleId}_${it.id}`,
       productId: it.product_id,
@@ -191,22 +221,25 @@ export async function editSale(
     });
 
     if (prodId) {
-      const rec: InventoryTxRecord = {
-        id: `itx_edit_out_${newSaleId}_${newItemId}`,
-        productId: prodId,
-        variantId: variantId || undefined,
-        type: 'INVENTORY_OUT',
-        quantity: -Math.abs(qty),
-        referenceType: 'SALE',
-        referenceId: newSaleId,
-        deviceId: oldSale.device_id || '',
-        userId: cashierName,
-        notes: `Sale Edit: new item applied (${keepInvoice})`,
-        createdAt: now,
-      };
-      ops.push(buildInventoryLedgerOp(rec));
-      ledgerRecords.push(rec);
-      stockDelta.set(prodId, (stockDelta.get(prodId) ?? 0) - Math.abs(qty));
+      const tracked = await isTrackedProduct(prodId);
+      if (tracked) {
+        const rec: InventoryTxRecord = {
+          id: `itx_edit_out_${newSaleId}_${newItemId}`,
+          productId: prodId,
+          variantId: variantId || undefined,
+          type: 'INVENTORY_OUT',
+          quantity: -Math.abs(qty),
+          referenceType: 'SALE',
+          referenceId: newSaleId,
+          deviceId: oldSale.device_id || '',
+          userId: cashierName,
+          notes: `Sale Edit: new item applied (${keepInvoice})`,
+          createdAt: now,
+        };
+        ops.push(buildInventoryLedgerOp(rec));
+        ledgerRecords.push(rec);
+        stockDelta.set(prodId, (stockDelta.get(prodId) ?? 0) - Math.abs(qty));
+      }
     }
   }
 
@@ -218,13 +251,14 @@ export async function editSale(
         row: { sale_id: newSaleId, mode_code: sp.method, amount: Number(sp.amount) || 0, reference: sp.reference || null, user_id: cashierName },
       });
     }
-  } else if (newSale.paymentMethod !== 'credit') {
+  } else {
     const pm = newSale.paymentMethod === 'split' ? 'cash' : (newSale.paymentMethod || 'cash');
     ops.push({
       table: 'payments', op: 'insert',
       row: { sale_id: newSaleId, mode_code: pm, amount: Number(newSale.total) || 0, reference: null, user_id: cashierName },
     });
-  } else if (newSale.customerId && newSale.paymentMethod === 'credit') {
+  }
+  if (newSale.customerId && newSale.paymentMethod === 'credit') {
     const newTotal = Number(newSale.total) || 0;
     const bal = await readBal(newSale.customerId);
     balByCustomer.set(newSale.customerId, bal + newTotal);

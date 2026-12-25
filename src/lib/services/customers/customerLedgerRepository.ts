@@ -29,7 +29,10 @@ async function getCustomerBalance(customerId: string): Promise<number> {
 export async function receiveCustomerPayment(
   params: CustomerPaymentInput
 ): Promise<{ balanceBefore: number; balanceAfter: number; ledgerId: string }> {
-  const paymentAmount = Number(params.amount) || 0;
+  const paymentAmount = Number(params.amount);
+  if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+    throw new Error('Payment amount must be a positive number.');
+  }
   const paymentMode = params.paymentMode || 'cash';
 
   const balanceBefore = await getCustomerBalance(params.customerId);
@@ -83,7 +86,10 @@ export async function refundCustomerPayment(params: {
   createdBy?: string;
   operationId?: string;
 }): Promise<{ balanceBefore: number; balanceAfter: number; ledgerId: string }> {
-  const refundAmount = Number(params.amount) || 0;
+  const refundAmount = Number(params.amount);
+  if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+    throw new Error('Refund amount must be a positive number.');
+  }
   const paymentMode = params.paymentMode || 'cash';
 
   const balanceBefore = await getCustomerBalance(params.customerId);
@@ -134,11 +140,26 @@ export async function getCustomerLedgerHistory(customerId: string): Promise<Cust
   );
 
   // balance_after is not stored on the immutable ledger; compute the running balance.
+  // Convention: debit = customer owes MORE (sale on credit, refund reversal/clawback),
+  // credit = customer owes LESS (payment received). A refund entry from refundCustomerPayment
+  // increases current_balance (balanceAfter = balanceBefore + refundAmount), so it is a DEBIT.
   let running = 0;
   return rows.map((r: any) => {
     const amount = Number(r.amount) || 0;
-    const debit = r.type === 'sale' ? amount : 0;
-    const credit = r.type === 'payment' || r.type === 'refund' ? amount : 0;
+    const type = String(r.type || '');
+    let debit = 0;
+    let credit = 0;
+    if (type === 'payment') {
+      credit = amount;
+    } else if (type === 'sale' || type === 'sale_credit' || type === 'refund' || type === 'opening') {
+      debit = amount;
+    } else if (type === 'adjustment') {
+      // Signed amount: positive increases balance (debit), negative decreases it (credit).
+      if (amount >= 0) debit = amount; else credit = -amount;
+    } else {
+      // Unknown type: treat positive as debit, negative as credit.
+      if (amount >= 0) debit = amount; else credit = -amount;
+    }
     running += debit - credit;
     return {
       id: r.id,

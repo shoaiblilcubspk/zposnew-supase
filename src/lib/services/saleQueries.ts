@@ -6,7 +6,7 @@
 
 import { Sale } from '../../types';
 import { localQuery, localQueryOne, updateRow } from '../../data';
-import { mapSqliteSale, batchHydrateSaleItems } from './sales/salesRepository';
+import { mapSqliteSale, batchHydrateSaleItems, hydrateRefundedQuantities } from './sales/salesRepository';
 
 export async function getAllSales(): Promise<Sale[]> {
   const rows = await localQuery<any>(
@@ -70,27 +70,10 @@ export async function getReportSalesLocal(startDate: Date, endDate: Date): Promi
     [startDate.toISOString(), endDate.toISOString()]
   );
 
-  const sales = rows.map((r: any) => mapSqliteSale(r));
-  for (const s of sales) {
-    const itemRows = await localQuery<any>(`SELECT * FROM sale_items WHERE sale_id = ?;`, [s.id]);
-    s.items = itemRows.map((r: any) => ({
-      id: r.id,
-      productId: r.product_id,
-      productName: r.name,
-      quantity: Number(r.quantity) || 0,
-      price: Number(r.unit_price) || 0,
-      cost: Number(r.unit_cost) || 0,
-      total: Number(r.total_price) || 0,
-      product: {
-        id: r.product_id,
-        name: r.name,
-        price: Number(r.unit_price) || 0,
-        cost: Number(r.unit_cost) || 0,
-      },
-    })) as any;
-  }
-
-  return sales;
+  // Hydrate items (with product category/image), split payments, and refunded quantities
+  // from the immutable ledgers — one shape shared by history and reports.
+  const sales = await batchHydrateSaleItems(rows);
+  return hydrateRefundedQuantities(sales);
 }
 
 export async function getReportSales(startDate: Date, endDate: Date): Promise<Sale[]> {
@@ -105,7 +88,8 @@ export async function getReportRefundsLocal(startDate: Date, endDate: Date): Pro
      ORDER BY sold_at DESC;`,
     [startDate.toISOString(), endDate.toISOString()]
   );
-  return rows.map((r: any) => mapSqliteSale(r));
+  const sales = await batchHydrateSaleItems(rows);
+  return hydrateRefundedQuantities(sales);
 }
 
 export async function getReportRefunds(startDate: Date, endDate: Date): Promise<Sale[]> {

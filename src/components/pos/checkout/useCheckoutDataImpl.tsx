@@ -173,7 +173,7 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
       case 'split': {
         const a = parseFloat(splitAmountA) || 0;
         const b = parseFloat(splitAmountB) || 0;
-        return a !== 0 && Math.abs((a + b) - finalTotal) < 0.01;
+        return a > 0 && b > 0 && Math.abs((a + b) - finalTotal) < 0.01;
       }
       default: return false;
     }

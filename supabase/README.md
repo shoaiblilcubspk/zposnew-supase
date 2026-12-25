@@ -35,10 +35,12 @@ node scripts/supabase-migrate.mjs --status
 
 Fresh clone → fresh project (full provisioning, 100% API-driven):
 ```bash
-node scripts/setup-supabase.mjs          # uses existing SUPABASE_REF, else creates one
-# then migrations run automatically; or run them manually:
-node scripts/supabase-migrate.mjs
+node scripts/setup-supabase.mjs          # uses existing SUPABASE_REF, else creates one in
+                                         # SUPABASE_PROJECT_REGION; provisions the
+                                         # pos-backups bucket + policies; runs migrations
 ```
+The provisioning script ends by running `node scripts/supabase-migrate.mjs` automatically
+(idempotent — safe to re-run manually any time).
 
 Build a brand-new empty project from the single master file instead of replaying history:
 run `MASTER_SCHEMA.sql` once (via the SQL editor or the Management API `database/query`).
@@ -57,8 +59,15 @@ run `MASTER_SCHEMA.sql` once (via the SQL editor or the Management API `database
 - After every migration, regenerate `MASTER_SCHEMA.sql` and update `SCHEMA.md` in the same
   commit (Rules 10, 14).
 
-## ⚠️ Security note (single-shop model)
+## ⚠️ Security note (single-shop model — KNOWN LIMITATION)
 Staff login is app-level (local hash compare), not Supabase Auth, so the client uses the ANON
-key with no per-user session. RLS policies therefore grant `anon` full CRUD. Anyone holding the
-shipped anon key can read/write. Acceptable only for the single-shop design; hardening path is
-device-level Supabase Auth (plan Section 6.5) to enable revocation and tighter policies.
+key with no per-user session. RLS policies therefore grant `anon` CRUD on single-shop business
+tables and on the `product-images` / `pos-backups` storage buckets. Anyone holding the shipped
+anon key can read/write business data and storage objects.
+
+Mitigations already in place: `_migrations` has RLS enabled with a `service_role`-only policy (no
+anon/authenticated access; management API / service role only); `sequence_registry` is read-only for anon; `bundle_operations`,
+`repair_quarantine` and other infra tables are excluded from `apply_bundle`; backup encryption
+secrets are never derived from public identifiers (per-device random secret or user password).
+Full hardening requires device-level Supabase Auth (plan Section 6.5) to enable revocation and
+tighter row policies.

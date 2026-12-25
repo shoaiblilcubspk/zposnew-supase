@@ -6,6 +6,7 @@
 
 import { createEncryptedBackup } from './backupEngine';
 import { getDeviceProfile } from '../deviceIdentity';
+import { getDeviceBackupSecret } from './backupSecret';
 
 export type LocalBackupFrequency = 'daily' | 'weekly' | 'monthly';
 
@@ -65,7 +66,7 @@ export async function runLocalDocumentsBackup(password?: string): Promise<{
   try {
     const profile = await getDeviceProfile();
     const shopId = profile?.shopId || 'default-shop';
-    const backupSecret = password || `zpos_local_${shopId.slice(0, 12)}`;
+    const backupSecret = password || getDeviceBackupSecret();
 
     // 1. Generate encrypted backup snapshot
     const { jsonString, filename, archive } = await createEncryptedBackup(backupSecret);

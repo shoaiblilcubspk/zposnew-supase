@@ -68,10 +68,12 @@ export function useReportFilters(appSettings: any, appSales: any, appExpenses: a
 
   useEffect(() => {
     const handleFocus = () => { reportCache.current = {}; setReportRefreshKey(k => k + 1); };
+    const handleVisibility = () => { if (document.visibilityState === 'visible') handleFocus(); };
     window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') handleFocus(); });
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -160,7 +162,14 @@ export function useReportFilters(appSettings: any, appSales: any, appExpenses: a
       if (selectedCashier !== 'All') { if (sale.cashier !== selectedCashier) return false; }
       if (selectedSalesman !== 'All') { if (sale.salesmanName !== selectedSalesman) return false; }
       if (selectedSaleType !== 'all') { if ((sale.saleType || 'retail') !== selectedSaleType) return false; }
-      if (selectedPayment !== 'All') { if (sale.paymentMethod !== selectedPayment.toLowerCase()) return false; }
+      if (selectedPayment !== 'All') {
+        const pay = selectedPayment.toLowerCase();
+        const methods: string[] = [String(sale.paymentMethod || '').toLowerCase()];
+        for (const sp of (sale.splitPayments || [])) {
+          if (sp?.method) methods.push(String(sp.method).toLowerCase());
+        }
+        if (!methods.includes(pay)) return false;
+      }
       return true;
     });
   }, [reportSales, reportRefunds, selectedSupplier, selectedCategory, selectedCashier, selectedSalesman, selectedSaleType, selectedPayment, appProducts]);

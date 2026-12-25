@@ -5,7 +5,7 @@
  * mode_code. "Wallet moves" are just append-only rows in `payments`. No P2P, no Dexie.
  */
 
-import { localQuery, localQueryOne, insertRow, updateRow } from '../../../data';
+import { localQuery, localQueryOne, insertRow, updateRow, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { safeRandomUUID } from '../../crypto/uuid';
 import { normalizePaymentMethod } from '../utils';
 
@@ -108,17 +108,33 @@ export interface WalletMove {
 }
 
 /** A "wallet move" is just an append-only payments row (balance = SUM(amount)). */
-export async function adjustPaymentBalances(moves: WalletMove[], _opts?: { batchId?: string }): Promise<void> {
+export async function adjustPaymentBalances(moves: WalletMove[], opts?: { batchId?: string }): Promise<void> {
   if (!moves || moves.length === 0) return;
+  // Validate BEFORE any write, then commit ALL moves in ONE atomic bundle so a transfer
+  // can never half-apply (e.g. debit posted without credit).
+  const ops: AtomicOp[] = [];
   for (const mv of moves) {
+    const delta = Number(mv.delta);
+    if (!Number.isFinite(delta) || delta === 0) {
+      throw new Error(`Wallet move amount must be a non-zero number (got ${mv.delta}).`);
+    }
     const code = normalizePaymentMethod(mv.modeId);
-    await insertRow('payments', {
-      sale_id: null,
-      mode_code: code,
-      amount: Number(mv.delta) || 0,
-      reference: mv.note || `Wallet move ${mv.referenceId || ''}`,
+    ops.push({
+      table: 'payments', op: 'insert',
+      row: {
+        sale_id: null,
+        mode_code: code,
+        amount: delta,
+        reference: mv.note || `Wallet move ${mv.referenceId || opts?.batchId || ''}`,
+      },
     });
   }
+  await atomicWrite(ops, { operation_id: opts?.batchId || newOperationId(), action: 'wallet_move' });
+}
+
+/** Alias used by callers that refer to a grouped set of wallet moves as one batch. */
+export async function applyWalletMoves(moves: WalletMove[], operationId?: string): Promise<void> {
+  await adjustPaymentBalances(moves, { batchId: operationId });
 }
 
 export async function transferWalletBalance(fromId: string, toId: string, amount: number, note?: string): Promise<void> {

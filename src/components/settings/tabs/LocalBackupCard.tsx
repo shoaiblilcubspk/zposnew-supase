@@ -14,6 +14,7 @@ import { formatAppDateTime } from '../../../lib/dateUtils';
 export function LocalBackupCard() {
   const [config, setConfig] = useState<LocalBackupConfig>(getLocalBackupConfig());
   const [isBackingUp, setIsBackingUp] = useState(false);
+  const [password, setPassword] = useState('');
 
   const handleToggleEnabled = (enabled: boolean) => {
     const updated = saveLocalBackupConfig({ enabled });
@@ -42,10 +43,14 @@ export function LocalBackupCard() {
   };
 
   const handleBackupNow = async () => {
+    if (password && password.length < 4) {
+      sonner.error('Backup password must be at least 4 characters.');
+      return;
+    }
     setIsBackingUp(true);
     sonner.loading('Creating local encrypted backup in Documents/ZaynahsPOS/backups/...');
     try {
-      const res = await runLocalDocumentsBackup();
+      const res = await runLocalDocumentsBackup(password || undefined);
       const nextConfig = getLocalBackupConfig();
       setConfig(nextConfig);
       sonner.dismissAll();
@@ -170,6 +175,22 @@ export function LocalBackupCard() {
           label="Auto-Delete Old"
           size="sm"
         />
+      </div>
+
+      <div className="max-w-md">
+        <label className="block text-[12px] font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+          Backup Password (optional)
+        </label>
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Leave blank to use this device's random secret"
+          className="w-full h-8 px-3 rounded bg-neutral-50 dark:bg-app border border-neutral-200 dark:border-white/[0.08] text-[13px] text-neutral-900 dark:text-white focus:outline-none focus:border-primary"
+        />
+        <p className="text-[11px] text-neutral-500 mt-1">
+          Set a password to restore this backup on another device (min 4 characters). Blank uses a device-local random secret.
+        </p>
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-neutral-200 dark:border-white/[0.08]">

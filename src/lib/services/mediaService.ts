@@ -8,7 +8,7 @@
 import { localQuery, localQueryOne, insertRow, updateRow } from '../../data';
 import { safeRandomUUID } from '../crypto/uuid';
 import { compressImage } from '../../shared/imageCompression';
-import { saveImage } from '../media/localImageStore';
+import { saveImage, deleteOrphanImage } from '../media/localImageStore';
 import type { PexelsPhoto } from './pexelsService';
 
 export interface MediaAsset {
@@ -79,25 +79,32 @@ export async function saveFromPexels(photo: PexelsPhoto): Promise<MediaAsset> {
   const { bytes, mime } = await urlToCompressedBytes(srcUrl);
   const { hash } = await saveImage(bytes, mime);
 
-  const row = await insertRow('media_assets', {
-    id: safeRandomUUID(),
-    source: 'pexels',
-    image_hash: hash,
-    pexels_id: pexelsId,
-    photographer: photo.photographer || null,
-    photographer_url: photo.photographer_url || null,
-    page_url: photo.url || null,
-    alt: photo.alt || null,
-    avg_color: photo.avg_color || null,
-    width: photo.width || null,
-    height: photo.height || null,
-    src_original: photo.src.original || null,
-    src_large2x: photo.src.large2x || null,
-    src_large: photo.src.large || null,
-    src_medium: photo.src.medium || null,
-    src_portrait: photo.src.portrait || null,
-    src_tiny: photo.src.tiny || null,
-  });
+  let row: any;
+  try {
+    row = await insertRow('media_assets', {
+      id: safeRandomUUID(),
+      source: 'pexels',
+      image_hash: hash,
+      pexels_id: pexelsId,
+      photographer: photo.photographer || null,
+      photographer_url: photo.photographer_url || null,
+      page_url: photo.url || null,
+      alt: photo.alt || null,
+      avg_color: photo.avg_color || null,
+      width: photo.width || null,
+      height: photo.height || null,
+      src_original: photo.src.original || null,
+      src_large2x: photo.src.large2x || null,
+      src_large: photo.src.large || null,
+      src_medium: photo.src.medium || null,
+      src_portrait: photo.src.portrait || null,
+      src_tiny: photo.src.tiny || null,
+    });
+  } catch (err) {
+    // Bundle failed -> delete the orphaned blob we uploaded first (§1.5.5).
+    try { await deleteOrphanImage(hash); } catch {}
+    throw err;
+  }
   return mapRow(row);
 }
 

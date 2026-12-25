@@ -10,6 +10,7 @@ import { getDeviceProfile } from '../deviceIdentity';
 import JSZip from 'jszip';
 import { getDatabase } from '../db';
 import { getImageData } from '../media/localImageStore';
+import { getDeviceBackupSecret } from './backupSecret';
 
 export type CloudBackupFrequency = 'daily' | 'weekly' | 'monthly';
 
@@ -62,7 +63,7 @@ export async function uploadDatabaseToCloud(password?: string): Promise<{
   try {
     const profile = await getDeviceProfile();
     const shopId = profile?.shopId || 'default-shop';
-    const backupSecret = password || `zpos_cloud_${shopId.slice(0, 12)}`;
+    const backupSecret = password || getDeviceBackupSecret();
     const config = getCloudBackupConfig();
 
     // 1. Generate encrypted SQLite archive (.zpos)

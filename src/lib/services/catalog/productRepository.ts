@@ -8,12 +8,13 @@
  */
 
 import { localQuery, localQueryOne, softDeleteRow, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
-import { Product } from '../../../types';
+import { Product, PurchaseRecord } from '../../../types';
 import { safeRandomUUID } from '../../crypto/uuid';
 import { resolveCategoryOp, resolveSupplierOp } from './catalogResolvers';
 import { mapSqliteProduct, serializeProductColumns } from './productMapper';
 import { resolveImageRecord, deleteOrphanImage, isImageHash } from '../../media/localImageStore';
 import { buildCreateStockOps, buildUpdateStockOps, dispatchProductStockEvents } from './productStockOps';
+import { buildInventoryLedgerOp, type InventoryTxRecord } from '../inventory/inventoryLedgerRepository';
 import { buildPriceHistoryOp } from '../priceHistoryService';
 
 export { mapSqliteProduct };
@@ -101,6 +102,7 @@ export async function createProduct(
     variants_json: cols.variantsJson,
     variant_data_json: cols.variantDataJson,
     product_addons_json: cols.productAddonsJson,
+    topping_ids_json: Array.isArray((product as any).toppingIds) ? JSON.stringify((product as any).toppingIds) : null,
     expiry_date: cols.expiryDate,
     expiry_alert_days: cols.expiryAlertDays,
   };
@@ -145,6 +147,18 @@ export async function createProduct(
 
   // Post-commit reactive side effects (bundle already durable).
   await dispatchProductStockEvents(stockBundle.ledgerRec, stockBundle.purchaseRec);
+  if (baselineRec) {
+    try {
+      const { dispatchInventoryTxEvent } = await import('../inventory/inventoryLedgerRepository');
+      dispatchInventoryTxEvent(baselineRec);
+    } catch {}
+  }
+  if (variantPurchaseRecs.length > 0) {
+    try {
+      const { useInventoryStore } = await import('../../../stores');
+      for (const rec of variantPurchaseRecs) useInventoryStore.getState().addPurchaseRecord(rec);
+    } catch {}
+  }
   try {
     const { useInventoryStore } = await import('../../../stores');
     if (cat.created) useInventoryStore.getState().addCategory({ id: cat.created.id, name: cat.created.name, active: true, createdAt: new Date(now) });
@@ -208,6 +222,9 @@ export async function updateProduct(
       variants_json: cols.variantsJson,
       variant_data_json: cols.variantDataJson,
       product_addons_json: cols.productAddonsJson,
+      ...((updates as any).toppingIds !== undefined
+        ? { topping_ids_json: JSON.stringify((updates as any).toppingIds || []) }
+        : {}),
       expiry_date: cols.expiryDate,
       expiry_alert_days: cols.expiryAlertDays,
     },
@@ -234,14 +251,42 @@ export async function updateProduct(
   }
 
   // Append-only stock adjustment (Rule 7) + purchase_records log, inside the bundle (§1.5.6).
-  const wasTracked = existing.trackInventory !== false && (existing.stock || 0) < 990000;
+  // Stock truth = SUM(inventory_ledger.quantity); the cached products.stock is never trusted
+  // as the base. A legacy tracked product with no ledger rows gets an INITIAL baseline op in
+  // the SAME bundle so the derived balance equals what the UI showed before the edit.
+  const cachedStock = Number(existing.stock) || 0;
+  const ledgerAgg = await localQueryOne<{ bal: number; cnt: number }>(
+    `SELECT COALESCE(SUM(quantity), 0) AS bal, COUNT(*) AS cnt FROM inventory_ledger WHERE product_id = ?;`,
+    [id]
+  );
+  const hasLedger = (ledgerAgg?.cnt ?? 0) > 0;
+  const ledgerStock = hasLedger ? (Number(ledgerAgg?.bal) || 0) : cachedStock;
+  const wasTracked = existing.trackInventory !== false && cachedStock < 990000;
   const isTracked = merged.trackInventory !== false && newStock < 990000;
+
+  let baselineRec: InventoryTxRecord | null = null;
+  if (wasTracked && !hasLedger && cachedStock !== 0) {
+    baselineRec = {
+      id: `itx_baseline_${id}`,
+      productId: id,
+      type: 'INITIAL',
+      quantity: cachedStock,
+      balanceAfter: cachedStock,
+      referenceType: 'AUDIT',
+      referenceId: id,
+      deviceId: '',
+      userId,
+      notes: 'Initial inventory baseline (ledger seed)',
+      createdAt: now - 1,
+    };
+    ops.push(buildInventoryLedgerOp(baselineRec));
+  }
 
   const stockBundle = buildUpdateStockOps({
     productId: id,
     productName: merged.name,
     sku: merged.sku,
-    existingStock: existing.stock || 0,
+    existingStock: ledgerStock,
     newStock,
     wasTracked,
     isTracked,
@@ -253,6 +298,78 @@ export async function updateProduct(
     now,
   });
   ops.push(...stockBundle.ops);
+
+  // Variant stock changes are recorded inside the SAME product bundle (append-only
+  // variant_stock_history + purchase_records) so a variant edit can never half-save.
+  const variantPurchaseRecs: PurchaseRecord[] = [];
+  const oldVariants = existing.variantData || [];
+  const newVariants = merged.variantData || [];
+  for (const nv of newVariants as any[]) {
+    if (!nv?.id) continue;
+    const ov = (oldVariants as any[]).find((v: any) => v.id === nv.id);
+    const oldVStock = Number(ov?.stock) || 0;
+    const newVStock = Number(nv.stock) || 0;
+    const diff = newVStock - oldVStock;
+    if (diff === 0) continue;
+    const label = `${nv.option1 || ''}${nv.option2 ? ` / ${nv.option2}` : ''}`.trim() || nv.name || '';
+    const nowIso = new Date(now).toISOString();
+    ops.push({
+      table: 'variant_stock_history', op: 'insert',
+      row: {
+        id: safeRandomUUID(),
+        product_id: id,
+        variant_id: nv.id,
+        variant_label: label || null,
+        change_qty: diff,
+        type: 'adjustment',
+        reference_id: 'MANUAL_EDIT',
+        note: `Direct Variant Stock Edit (${oldVStock} -> ${newVStock})`,
+        balance_after: newVStock,
+        cashier_name: userId || 'System',
+      },
+    });
+    const purchaseId = safeRandomUUID();
+    const recordType = diff > 0 ? 'Stock IN' : 'Adjustment';
+    ops.push({
+      table: 'purchase_records', op: 'insert',
+      row: {
+        id: purchaseId,
+        type: recordType,
+        product_id: id,
+        product_name: merged.name,
+        sku: nv.sku || merged.sku || null,
+        variant_id: nv.id,
+        variant_label: label || null,
+        quantity: diff,
+        cost_price: Number(nv.cost) || Number(merged.cost) || 0,
+        retail_price: Number(nv.price) || Number(merged.price) || 0,
+        total_amount: Math.abs(diff) * (Number(nv.cost) || Number(merged.cost) || 0),
+        supplier: merged.supplier || (diff > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
+        added_by: userId,
+        notes: `Direct Variant Stock Edit (${oldVStock} -> ${newVStock})`,
+        purchased_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+      },
+    });
+    variantPurchaseRecs.push({
+      id: purchaseId,
+      productId: id,
+      productName: merged.name,
+      sku: nv.sku || merged.sku || '',
+      variantId: nv.id,
+      variantLabel: label,
+      quantity: diff,
+      costPrice: Number(nv.cost) || Number(merged.cost) || 0,
+      retailPrice: Number(nv.price) || Number(merged.price) || 0,
+      totalAmount: Math.abs(diff) * (Number(nv.cost) || Number(merged.cost) || 0),
+      supplier: merged.supplier || (diff > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
+      addedBy: userId,
+      notes: `Direct Variant Stock Edit (${oldVStock} -> ${newVStock})`,
+      date: new Date(now),
+      type: recordType as any,
+    });
+  }
 
   // Price/cost change audit (append-only), inside the SAME bundle so it can never half-save.
   const priceChanged = updates.price !== undefined && Number(existing.price || 0) !== Number(merged.price || 0);
@@ -276,6 +393,18 @@ export async function updateProduct(
   }
 
   await dispatchProductStockEvents(stockBundle.ledgerRec, stockBundle.purchaseRec);
+  if (baselineRec) {
+    try {
+      const { dispatchInventoryTxEvent } = await import('../inventory/inventoryLedgerRepository');
+      dispatchInventoryTxEvent(baselineRec);
+    } catch {}
+  }
+  if (variantPurchaseRecs.length > 0) {
+    try {
+      const { useInventoryStore } = await import('../../../stores');
+      for (const rec of variantPurchaseRecs) useInventoryStore.getState().addPurchaseRecord(rec);
+    } catch {}
+  }
   try {
     const { useInventoryStore } = await import('../../../stores');
     if (cat.created) useInventoryStore.getState().addCategory({ id: cat.created.id, name: cat.created.name, active: true, createdAt: new Date(now) });

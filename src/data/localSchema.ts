@@ -91,7 +91,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
     track_inventory INTEGER NOT NULL DEFAULT 1, image_hash TEXT,
     is_service INTEGER NOT NULL DEFAULT 0, require_serial INTEGER NOT NULL DEFAULT 0,
     product_type TEXT NOT NULL DEFAULT 'simple', variants_json TEXT, variant_data_json TEXT,
-    product_addons_json TEXT, expiry_date TEXT, expiry_alert_days INTEGER NOT NULL DEFAULT 90,
+    product_addons_json TEXT, topping_ids_json TEXT, expiry_date TEXT, expiry_alert_days INTEGER NOT NULL DEFAULT 90,
     active INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
   );`,
@@ -388,6 +388,7 @@ export const LOCAL_SCHEMA_MIGRATIONS: string[] = [
   `INSERT INTO purchase_records (id, operation_id, type, product_id, product_name, sku, quantity, cost_price, retail_price, total_amount, supplier, supplier_id, added_by, notes, purchased_at, created_at, updated_at) SELECT 'pr_init_' || p.id, 'op_init_' || p.id, 'Stock IN', p.id, p.name, p.sku, p.stock, COALESCE(p.cost_price, 0), COALESCE(p.retail_price, 0), p.stock * COALESCE(p.cost_price, 0), COALESCE(s.name, 'Initial Stock'), p.supplier_id, 'Initial Entry', 'Initial Stock Balance', COALESCE(p.created_at, datetime('now')), COALESCE(p.created_at, datetime('now')), COALESCE(p.created_at, datetime('now')) FROM products p LEFT JOIN suppliers s ON p.supplier_id = s.id WHERE p.active = 1 AND p.track_inventory = 1 AND p.stock > 0 AND p.stock < 990000 AND NOT EXISTS (SELECT 1 FROM purchase_records pr WHERE pr.product_id = p.id AND pr.deleted_at IS NULL)`,
   `UPDATE store_settings SET store_phone = REPLACE(store_phone, '.0', '') WHERE store_phone LIKE '%.0'`,
   `UPDATE store_settings SET store_phone = '0' || store_phone WHERE length(store_phone) = 10 AND store_phone LIKE '3%'`,
+  `ALTER TABLE products ADD COLUMN topping_ids_json TEXT`,
 ];
 
 /** All synced table names (used by the pull side of the sync engine). */

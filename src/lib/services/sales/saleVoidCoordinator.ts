@@ -27,9 +27,15 @@ export async function voidSale(
 
   const saleRow = await localQueryOne<any>(`SELECT * FROM sales WHERE id = ?;`, [saleId]);
   if (!saleRow) throw new Error(`Sale ${saleId} not found.`);
-  if (saleRow.status === 'void') return []; // double-reversal guard
+  if (saleRow.status === 'void' || saleRow.status === 'deleted') return []; // idempotent double-reversal guard
+  if (saleRow.status === 'refunded' || saleRow.status === 'partially_refunded') {
+    throw new Error(`Cannot void a ${saleRow.status} sale. Refund history already reversed this bill.`);
+  }
 
   const isDraft = saleRow.status === 'pending' || Boolean(saleRow.notes?.includes('DRAFT_SALE'));
+  if (!isDraft && saleRow.status !== 'completed') {
+    throw new Error(`Cannot void sale in status "${saleRow.status}".`);
+  }
   const voidNotes = `${saleRow.notes ? saleRow.notes + ' | ' : ''}VOID: ${reason}`;
 
   const ops: AtomicOp[] = [];
@@ -63,7 +69,12 @@ export async function voidSale(
   const stockDelta = new Map<string, number>();
   for (const it of saleItems) {
     if (!it.product_id) continue;
-    const qty = Number(it.quantity) || 1;
+    const prod = await localQueryOne<{ track_inventory: number; is_service: number }>(
+      `SELECT track_inventory, is_service FROM products WHERE id = ?;`, [it.product_id]
+    );
+    if (!prod || Number(prod.track_inventory) === 0 || Number(prod.is_service) === 1) continue;
+    const qty = Number(it.quantity) || 0;
+    if (qty <= 0) continue;
     const rec: InventoryTxRecord = {
       id: `itx_void_${saleId}_${it.id}`,
       productId: it.product_id,
@@ -91,7 +102,7 @@ export async function voidSale(
   }
 
   // 2. Payment reversal — append negative payment rows (append-only; never delete).
-  const payments = await localQuery<any>(`SELECT * FROM payments WHERE sale_id = ?;`, [saleId]);
+  const payments = await localQuery<any>(`SELECT * FROM payments WHERE sale_id = ? AND amount > 0;`, [saleId]);
   for (const vp of payments) {
     const amt = Number(vp.amount) || 0;
     if (amt !== 0) {

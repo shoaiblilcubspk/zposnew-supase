@@ -114,57 +114,40 @@ export function BatchStockInSystem({ onClose, initialProduct }: BatchStockInSyst
         timestamp.setHours(12, 0, 0);
       }
 
-      for (const item of selectedItems) {
-        const qty = Number(item.quantity);
-        const cost = Number(item.costPrice);
-        const supplier = item.batchSupplier || item.supplier || 'DIRECT ENTRY';
-
+      // Prepare items; resetting infinite-baseline products happens through the stock-in
+      // bundle itself (atomic), never as separate non-atomic writes.
+      const commitItems = selectedItems.map((item: any) => {
         const currentProduct = appProducts.find(p => p.id === item.id);
+        const qty = Number(item.quantity);
+        const needsReset = Boolean(currentProduct && (currentProduct.stock >= 990000 || currentProduct.trackInventory === false));
+        const baseQty = needsReset && currentProduct ? Math.max(0, Number(currentProduct.stock) || 0) : 0;
+        return {
+          id: item.id,
+          name: item.name,
+          sku: item.sku || '',
+          quantity: qty,
+          costPrice: Number(item.costPrice),
+          retailPrice: Number(item.retailPrice ?? currentProduct?.price ?? 0),
+          supplier: item.batchSupplier || item.supplier || 'DIRECT ENTRY',
+          type: 'Stock IN',
+          notes: (batchData.notes ? `${batchData.notes} | Batch Record` : 'Inventory Re-stock')
+            + (needsReset ? ` (Reset infinite baseline: -${baseQty})` : ''),
+          variantId: item.variantId,
+          variantLabel: item.variantLabel,
+          resetTrackInventory: needsReset,
+          resetBaselineQty: baseQty,
+        };
+      });
 
-        if (currentProduct && (currentProduct.stock >= 990000 || currentProduct.trackInventory === false)) {
-          const qtyToRemove = currentProduct.stock;
-          if (qtyToRemove > 0) {
-            const histId = `adj-${Date.now()}-${item.id}`;
-            const localEntry = {
-              id: histId,
-              productId: currentProduct.id,
-              changeQty: -qtyToRemove,
-              type: 'adjustment_out' as const,
-              referenceId: `RESET-${Date.now()}`,
-              note: `System: Reset infinite baseline to start tracking`,
-              balanceAfter: 0,
-              cashierName: 'System',
-              createdAt: new Date(),
-            };
-
-            const { stockHistoryService } = await import('../../lib/services/stockHistoryService');
-            await stockHistoryService.create(localEntry as any);
-
-            // stock:0 is already achieved by the stock_history insert above (DB trigger).
-            // Do NOT write products.stock directly (AGENTS.md hard limit / plan PART O).
-            await productsService.update(item.id, { trackInventory: true });
-          }
-        }
-
-        await commitStockInToInventory({
-          items: [{
-            id: item.id,
-            name: item.name,
-            sku: item.sku || '',
-            quantity: qty,
-            costPrice: cost,
-            supplier,
-            type: 'Stock IN',
-            notes: batchData.notes ? `${batchData.notes} | Batch Record` : 'Inventory Re-stock',
-            variantId: item.variantId,
-            variantLabel: item.variantLabel
-          }],
-          recordAsSupplierBill,
-          suppliers: appSuppliers,
-          profile,
-          date: timestamp
-        });
-      }
+      await commitStockInToInventory({
+        items: commitItems,
+        recordAsSupplierBill,
+        suppliers: appSuppliers,
+        profile,
+        date: timestamp,
+        paidAmount: Number(batchData.paidAmount) || 0,
+        paymentMethod: batchData.paymentMethod || 'cash',
+      });
 
       sonner.success('Batch stock-in completed successfully.');
       setSelectedItems([]);
