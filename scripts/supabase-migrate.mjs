@@ -15,6 +15,7 @@ import path from 'path';
 
 const DEFAULT_ENV_FILE = path.resolve(process.cwd(), '.env.local');
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'supabase/migrations');
+const AUTH_FUNCTION_FILE = path.resolve(process.cwd(), 'supabase/functions/staff-auth/index.ts');
 const API = 'https://api.supabase.com/v1';
 
 function parseEnv(filePath) {
@@ -90,6 +91,51 @@ function migrationFiles() {
   return fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
 }
 
+/** Clone-ready auth hardening: lock down public signups before/alongside strict RLS. */
+async function ensureAuthConfig(target) {
+  const res = await fetch(`${API}/projects/${target.ref}/config/auth`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${target.key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      disable_signup: true,
+      external_email_enabled: true,
+      external_anonymous_users_enabled: false,
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Auth config hardening failed (HTTP ${res.status}): ${text.slice(0, 500)}`);
+  }
+}
+
+/** Deploy/update the staff-auth Edge Function (verifies PBKDF2 staff password server-side). */
+async function deployStaffAuthFunction(target) {
+  if (!fs.existsSync(AUTH_FUNCTION_FILE)) {
+    throw new Error(`Missing Edge Function source: ${AUTH_FUNCTION_FILE}`);
+  }
+  const source = fs.readFileSync(AUTH_FUNCTION_FILE, 'utf8');
+  const form = new FormData();
+  form.append('metadata', JSON.stringify({
+    name: 'staff-auth',
+    entrypoint_path: 'index.ts',
+    verify_jwt: false,
+  }));
+  form.append('file', new File([source], 'index.ts', { type: 'application/typescript' }));
+
+  const res = await fetch(`${API}/projects/${target.ref}/functions/deploy?slug=staff-auth`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${target.key}` },
+    body: form,
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`staff-auth deploy failed (HTTP ${res.status}): ${text.slice(0, 500)}`);
+  }
+}
+
 async function migrateTarget(target, isStatusOnly = false) {
   console.log(`\n======================================================`);
   console.log(`📦 Project: ${target.label} (${target.ref})`);
@@ -120,6 +166,14 @@ async function migrateTarget(target, isStatusOnly = false) {
   }
 
   console.log(count ? `✅ Applied ${count} migration(s).` : `✅ Up to date (all ${files.length} migrations applied).`);
+
+  // Cloud Auth + strict RLS is part of the provisioned backend (clone-ready §1.6):
+  // public signups disabled + staff-auth Edge Function deployed with the repo source.
+  process.stdout.write('auth  hardening (disable signups + deploy staff-auth) ... ');
+  await ensureAuthConfig(target);
+  await deployStaffAuthFunction(target);
+  console.log('ok');
+
   return { target, applied: applied.size + count, total: files.length, newlyApplied: count };
 }
 

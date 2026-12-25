@@ -5,6 +5,10 @@
 
 export { getSupabase, isSupabaseConfigured, resetSupabaseForTesting, setSupabaseForTesting } from './supabaseClient';
 export {
+  signInCloud, hasCloudSession, clearCloudSession, getCloudSessionInfo,
+} from './cloudAuth';
+export type { CloudSignInResult, CloudSignInFailureReason } from './cloudAuth';
+export {
   initLocalDb, getLocalDb, localExecute, localQuery, localQueryOne, localTransaction,
   resetLocalDbForTesting,
 } from './localDb';

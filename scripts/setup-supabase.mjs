@@ -168,18 +168,22 @@ async function main() {
   // 4. Apply Storage Policies via Management API SQL (idempotent).
   console.log(`[4/5] Applying storage access policies...`);
   const policySql = `
+    drop policy if exists "Allow Anon Read Backups"   on storage.objects;
+    drop policy if exists "Allow Anon Upload Backups" on storage.objects;
+    drop policy if exists "Allow Anon Update Backups" on storage.objects;
+    drop policy if exists "Allow Anon Delete Backups" on storage.objects;
     drop policy if exists "pos_backups_read" on storage.objects;
     create policy "pos_backups_read" on storage.objects
-      for select to anon, authenticated using (bucket_id = 'pos-backups');
+      for select to authenticated using (bucket_id = 'pos-backups');
     drop policy if exists "pos_backups_insert" on storage.objects;
     create policy "pos_backups_insert" on storage.objects
-      for insert to anon, authenticated with check (bucket_id = 'pos-backups');
+      for insert to authenticated with check (bucket_id = 'pos-backups');
     drop policy if exists "pos_backups_update" on storage.objects;
     create policy "pos_backups_update" on storage.objects
-      for update to anon, authenticated using (bucket_id = 'pos-backups') with check (bucket_id = 'pos-backups');
+      for update to authenticated using (bucket_id = 'pos-backups') with check (bucket_id = 'pos-backups');
     drop policy if exists "pos_backups_delete" on storage.objects;
     create policy "pos_backups_delete" on storage.objects
-      for delete to anon, authenticated using (bucket_id = 'pos-backups');
+      for delete to authenticated using (bucket_id = 'pos-backups');
   `;
   await readJson(
     await fetch(`${API}/projects/${projectRef}/database/query`, {

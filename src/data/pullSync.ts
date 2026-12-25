@@ -11,6 +11,7 @@
  */
 
 import { getSupabase } from './supabaseClient';
+import { hasCloudSession } from './cloudAuth';
 import { localExecute, localQueryOne, runExclusiveTransaction } from './localDb';
 import { SYNCED_TABLES, APPEND_ONLY_TABLES, type SyncedTable } from './localSchema';
 
@@ -167,6 +168,11 @@ async function pullTable(table: SyncedTable): Promise<number> {
 
 /** Pull every synced table once. Returns per-table counts. */
 export async function pullAll(): Promise<Record<string, number>> {
+  // Strict RLS: cloud reads require an authenticated session. Surface a clear, actionable
+  // state instead of a raw permission error (queue/local data remain untouched).
+  if (!(await hasCloudSession())) {
+    throw new Error('Cloud sign-in required — open Settings → Cloud Sync and sign in to resume sync.');
+  }
   await ensureCursorTable();
   const result: Record<string, number> = {};
   // Pull tables with bounded concurrency so ~39 tables don't run as a strict one-by-one

@@ -6,7 +6,7 @@ import { useAppLoadData } from './useAppLoadData';
 // Realtime disabled — single-tenant POS, saves bandwidth. Data loads on page load / manual refresh.
 // import { useAppRealtime } from './useAppRealtime';
 import { useAppPersistence } from './useAppPersistence';
-import { supabase } from '../lib/supabase';
+import { clearCloudSession } from '../data/cloudAuth';
 import { sonner } from '../lib/sonner';
 
 const AppContext = createContext<{
@@ -38,7 +38,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const handleUserBlocked = () => {
       console.warn('[Auth] User blocked — signing out.');
       sonner.error('Your account has been deactivated by the administrator.');
-      supabase.auth.signOut().catch(() => { });
+      void clearCloudSession();
       localStorage.removeItem('pos_session_start');
       setTimeout(() => {
         window.location.href = '/login';

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Shield, Lock, Eye, EyeOff, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { supabase } from '../../lib/supabase';
+import { verifyUserPin } from '../../lib/auth/localAuthService';
 import { sonner } from '../../lib/sonner';
 import { Button } from '../../shared/ui';
 
 export function PasswordChange() {
-  const { updatePassword, user } = useAuth();
+  const { updatePassword, profile, user } = useAuth();
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -14,7 +14,7 @@ export function PasswordChange() {
   const [isUpdating, setIsUpdating] = useState(false);
 
   const passwordRequirements = [
-    { label: 'Minimum 6 characters', met: newPassword.length >= 6 },
+    { label: 'Minimum 4 characters', met: newPassword.length >= 4 },
     { label: 'Passwords match', met: newPassword === confirmPassword && newPassword.length > 0 },
   ];
 
@@ -23,8 +23,8 @@ export function PasswordChange() {
       sonner.error('Validation Error: Current password is required.');
       return;
     }
-    if (newPassword.length < 6) {
-      sonner.error('Password too short: Password must be at least 6 characters.');
+    if (newPassword.length < 4) {
+      sonner.error('Password too short: Password must be at least 4 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -34,15 +34,11 @@ export function PasswordChange() {
 
     setIsUpdating(true);
     try {
-      if (!user?.email) throw new Error("User email not found.");
+      if (!profile?.id) throw new Error('Active user session not found.');
 
-      const { error: verifyError } = await supabase.auth.signInWithPassword({
-        email: user.email,
-        password: oldPassword,
-      });
-
-      if (verifyError) {
-        throw new Error("Incorrect current password.");
+      const isCurrentValid = await verifyUserPin(profile.id, oldPassword);
+      if (!isCurrentValid) {
+        throw new Error('Incorrect current password.');
       }
 
       await updatePassword(newPassword);
@@ -130,7 +126,7 @@ export function PasswordChange() {
         <Button
           type="button"
           variant="primary"
-          disabled={isUpdating || !oldPassword || !newPassword || newPassword !== confirmPassword || newPassword.length < 6}
+          disabled={isUpdating || !oldPassword || !newPassword || newPassword !== confirmPassword || newPassword.length < 4}
           onClick={handleUpdate}
           loading={isUpdating}
           icon={<Lock className="w-3.5 h-3.5" />}

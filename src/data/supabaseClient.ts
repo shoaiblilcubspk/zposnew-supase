@@ -43,6 +43,7 @@ export function getSupabase(): SupabaseClient {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
+      detectSessionInUrl: false,
       storageKey: 'zaynahs-pos-auth',
     },
     // Keep realtime config minimal; we do not subscribe to table changes (signaling-free).

@@ -94,8 +94,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithPin = async (pin: string, identifierOrUserId?: string): Promise<void> => {
     setLoading(true);
     try {
-      const authenticatedUser = await loginWithPin(pin, identifierOrUserId);
+      let authenticatedUser: User;
+      try {
+        authenticatedUser = await loginWithPin(pin, identifierOrUserId);
+      } catch (localErr) {
+        // Fresh device / un-synced staff row: if online, try cloud staff-auth first,
+        // pull staff_users into the local mirror, and then log in locally.
+        const cleanId = (identifierOrUserId ?? '').trim();
+        if (!cleanId) throw localErr;
+        const cloudRes = await signInCloud(cleanId, pin);
+        if (!cloudRes.ok) throw localErr;
+        await pullNow();
+        authenticatedUser = await loginWithPin(pin, cleanId);
+      }
+
       applyUserSession(authenticatedUser);
+
+      // Acquire/refresh Supabase Auth JWT in the background so local login stays instant
+      // and offline-safe; once ready, flush any queued bundles and pull latest rows.
+      const loginId = authenticatedUser.username || authenticatedUser.email || authenticatedUser.id;
+      void (async () => {
+        const res = await signInCloud(loginId, pin);
+        if (res.ok) {
+          await flushQueue().catch(() => {});
+          await pullNow().catch(() => {});
+        }
+      })();
     } finally {
       setLoading(false);
     }
@@ -116,6 +140,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async (): Promise<void> => {
     applyUserSession(null);
+    await clearCloudSession();
     sonner.info('Signed out successfully.');
   };
 
@@ -130,6 +155,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!profile) return;
     const { resetUserPin } = await import('../lib/services/users/userRepository');
     await resetUserPin(profile.id, newPin);
+    if (await hasCloudSession()) {
+      const loginId = profile.username || profile.email || profile.id;
+      await signInCloud(loginId, newPin).catch(() => {});
+    }
     sonner.success('Password updated successfully.');
   };
 

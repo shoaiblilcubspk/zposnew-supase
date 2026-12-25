@@ -12,7 +12,7 @@
  * - Uses the ANON client + authenticated session only (Rule 6). No service-role key here.
  */
 
-import { getSupabase } from './supabaseClient';
+import { getSupabase, isSupabaseConfigured } from './supabaseClient';
 import {
   getPending, markSynced, markError, markFailed, pruneSynced, countPending,
   requeueRecoverable, isDuplicateKeyError, MAX_RECOVERABLE_RETRIES, type SyncQueueRow,
@@ -82,9 +82,20 @@ class SyncError extends Error {
  * genuine, non-sequence duplicate from looping forever.
  */
 function toSyncError(err: unknown): SyncError {
-  const e = err as { message?: string; code?: string } | null;
+  const e = err as { message?: string; code?: string; status?: number } | null;
   const message = e?.message ?? String(err);
   const code = typeof e?.code === 'string' ? e.code : '';
+  const status = Number(e?.status ?? 0);
+  // Auth/session failures (expired JWT, revoked grant, RLS/privilege denial) are NEVER parked
+  // as permanent: the local bundle stays queued with the same operation_id and drains once a
+  // cloud session is restored (zero offline data loss; strict-RLS migration safety).
+  if (
+    status === 401 || status === 403 ||
+    code === 'PGRST301' || code === 'PGRST302' || code === '42501' ||
+    /jwt|permission denied|not authorized|invalid api key|unauthorized|auth session/i.test(message)
+  ) {
+    return new SyncError(message, false);
+  }
   // Auto-number collision -> recoverable via server-side renumber on the next push.
   if (code === '23505' || isDuplicateKeyError(message)) return new SyncError(message, false);
   if (!code) return new SyncError(message, false); // no SQLSTATE -> treat as network/transient
@@ -125,42 +136,38 @@ async function pushRow(row: SyncQueueRow): Promise<{ renumbered?: RenumberEntry[
     return { renumbered: Array.isArray(renumbered) ? renumbered : undefined };
   }
 
-  // Legacy per-row entries (enqueued before the bundle write path shipped). Kept for
-  // backward compatibility so a mid-migration queue still drains.
-  try {
-    await pushTableWrite(supabase, row.table_name, row.operation_type, payload);
-  } catch (err) {
-    throw toSyncError(err);
-  }
-}
-
-/** Idempotent single-table write used only for draining legacy pre-bundle queue entries. */
-async function pushTableWrite(
-  supabase: ReturnType<typeof getSupabase>,
-  table: string,
-  op: string,
-  payload: Record<string, any>
-): Promise<void> {
-  if (op === 'delete') {
-    // §1.7.5: a hard DELETE never reaches other devices (pull only upserts). Convert legacy
-    // delete entries into a tombstone UPDATE so the deletion propagates everywhere.
+  // Legacy per-row entries enqueued before the bundle write path shipped. Route them through
+  // apply_bundle too so strict RLS keeps ONE server write path and old queues still drain.
+  if (row.operation_type === 'delete') {
     const nowIso = new Date().toISOString();
-    let res = await supabase.from(table).update({ deleted_at: nowIso }).eq('id', payload.id);
-    if (res.error) {
-      // Tables without deleted_at use the active/is_active soft-delete flag.
-      res = await supabase.from(table).update({ active: 0 }).eq('id', payload.id);
-      if (res.error) {
-        res = await supabase.from(table).update({ is_active: 0 }).eq('id', payload.id);
-        if (res.error) throw res.error;
-      }
+    const tombstones = [{ deleted_at: nowIso }, { active: 0 }, { is_active: 0 }];
+    let lastError: unknown = null;
+    for (const tombstone of tombstones) {
+      const { error } = await supabase.rpc('apply_bundle', {
+        p_operation_id: row.operation_id,
+        p_action: `delete_${row.table_name}`,
+        p_rows: [{ table: row.table_name, op: 'update', payload: { id: payload.id, ...tombstone } }],
+      });
+      if (!error) return;
+      lastError = error;
+      // 42703 = column does not exist on this table -> try the next tombstone flag.
+      if ((error as any).code !== '42703') break;
     }
-    return;
+    throw toSyncError(lastError);
   }
-  const appendOnly = APPEND_ONLY_TABLES.includes(table as SyncedTable);
-  const { error } = appendOnly
-    ? await supabase.from(table).upsert(payload, { onConflict: 'operation_id', ignoreDuplicates: true })
-    : await supabase.from(table).upsert(payload, { onConflict: 'id' });
-  if (error) throw error;
+
+  const { data, error } = await supabase.rpc('apply_bundle', {
+    p_operation_id: row.operation_id,
+    p_action: `${row.operation_type}_${row.table_name}`,
+    p_rows: [{
+      table: row.table_name,
+      op: row.operation_type === 'insert' ? 'insert' : 'update',
+      payload,
+    }],
+  });
+  if (error) throw toSyncError(error);
+  const renumbered = (data && (data as any).renumbered) as RenumberEntry[] | undefined;
+  return { renumbered: Array.isArray(renumbered) ? renumbered : undefined };
 }
 
 /** Drain as many pending rows as possible right now. Safe to call repeatedly. */
@@ -172,6 +179,10 @@ export async function flushQueue(): Promise<{ synced: number; failed: number; pe
   let permanent = 0;
 
   try {
+    // Strict RLS: without a Supabase Auth session nothing can be pushed. Keep every bundle
+    // untouched (pending) instead of burning retries — sync resumes as soon as a session exists.
+    if (!(await hasCloudSession())) return { synced: 0, failed: 0, permanent: 0 };
+
     // Self-heal: re-arm any bundle parked as `failed` only because of an auto-number
     // collision (§1.7.7). The server now renumbers on the next push, so these drain with
     // zero user action (no manual Retry/Discard). Bounded by MAX_RECOVERABLE_RETRIES.
