@@ -204,6 +204,22 @@
 - **apply_bundle (0031)**: runs as \`SECURITY DEFINER\` with pinned \`search_path = public, pg_temp\`, granted only to \`authenticated\` and \`service_role\`.
 - **Strict RLS & privileges (0031)**: revokes \`anon\` table/sequence/function/schema privileges and policies across public tables and storage buckets (\`product-images\`, \`pos-backups\`); business tables allow \`authenticated\` read + bundle writes, while infrastructure tables are restricted to \`service_role\`.
 
+### Supabase Auth sessions + strict authenticated-only RLS (0031) — AGENTS.md §1.6 / Rule 5
+- **Supabase Auth (`staff-auth` Edge Function + `cloudAuth.ts`)**: offline local staff login
+  (`staff_users.password_hash` PBKDF2) remains unchanged; when online, staff credentials are
+  verified server-side against `staff_users` and mapped to a Supabase Auth session
+  (`authenticated` JWT) so cloud push/pull/storage work without exposing `anon` table access.
+- **Migration `0031_supabase_auth_strict_rls.sql`**: makes `apply_bundle` `SECURITY DEFINER`
+  (pinned `search_path = public, pg_temp`), revokes `anon` schema/table/sequence/function
+  privileges and future default grants, removes permissive `anon` policies, restricts business
+  tables to `authenticated` `SELECT` (all client writes go through `apply_bundle`), locks infra
+  tables (`_migrations`, `bundle_operations`, `repair_quarantine`, `sequence_registry`) to
+  `service_role`, and restricts `product-images` + `pos-backups` storage policies to
+  `authenticated`.
+- **Automated provisioning (`scripts/supabase-migrate.mjs` + `scripts/setup-supabase.mjs`)**:
+  disables public signups via Management API auth config and deploys `staff-auth` automatically
+  so fresh clones get the complete hardened setup without manual dashboard steps.
+
 ### Repair safety net (0015)
 - **repair_quarantine**: `id`, `table_name`, `row_id`, `payload` (jsonb), `reason`, `created_at`.
   RLS enabled with `anon/authenticated` all-access. `scripts/repair-halfsaved.mjs` moves

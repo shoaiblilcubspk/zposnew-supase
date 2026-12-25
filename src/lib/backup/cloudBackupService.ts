@@ -4,7 +4,7 @@
  * Backups are DB-data only (zero binary media) for minimal bandwidth and zero cloud cost.
  */
 
-import { supabase } from '../supabase';
+import { supabase } from '../../data/supabaseClient';
 import { createEncryptedBackup } from './backupEngine';
 import { getDeviceProfile } from '../deviceIdentity';
 import JSZip from 'jszip';

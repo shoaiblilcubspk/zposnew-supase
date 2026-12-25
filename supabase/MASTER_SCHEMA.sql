@@ -1,8 +1,3 @@
--- =============================================================================
--- MASTER_SCHEMA.sql — Zaynahs POS (Supabase-only, cloud-direct, server-authoritative)
--- SINGLE, COMPLETE, DIRECTLY-RUNNABLE schema (Rule 14). Regenerated after every migration.
--- =============================================================================
-
 -- ####### SOURCE: supabase/migrations/0001_init_core_tables.sql #######
 -- =============================================================================
 -- 0001_init_core_tables.sql  —  Phase 1: Core Schema (Store Identity + Settings)
@@ -137,7 +132,6 @@ drop trigger if exists trg_receipt_settings_updated_at on public.receipt_setting
 create trigger trg_receipt_settings_updated_at
   before insert or update on public.receipt_settings
   for each row execute function public.set_updated_at();
-
 
 -- ####### SOURCE: supabase/migrations/0002_products_inventory.sql #######
 -- =============================================================================
@@ -285,7 +279,6 @@ create table if not exists public.bundles (
   hide_item_prices  integer not null default 0,
   active            integer not null default 1,
   image             text,
-  barcode           text,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now()
 );
@@ -306,7 +299,6 @@ create index if not exists idx_bundle_items_bundle on public.bundle_items(bundle
 drop trigger if exists trg_bundle_items_updated_at on public.bundle_items;
 create trigger trg_bundle_items_updated_at before insert or update on public.bundle_items
   for each row execute function public.set_updated_at();
-
 
 -- ####### SOURCE: supabase/migrations/0003_inventory_ledger.sql #######
 -- =============================================================================
@@ -342,7 +334,6 @@ select
   coalesce(sum(quantity), 0) as stock
 from public.inventory_ledger
 group by product_id, variant_id;
-
 
 -- ####### SOURCE: supabase/migrations/0004_sales_payments.sql #######
 -- =============================================================================
@@ -560,7 +551,6 @@ begin
 end;
 $$;
 
-
 -- ####### SOURCE: supabase/migrations/0005_customers_ledger.sql #######
 -- =============================================================================
 -- 0005_customers_ledger.sql  —  Phase 5: Payment Modes, Payments, Customers,
@@ -650,7 +640,6 @@ select
 from public.customer_ledger
 group by customer_id;
 
-
 -- ####### SOURCE: supabase/migrations/0006_expenses.sql #######
 -- =============================================================================
 -- 0006_expenses.sql  —  Phase 6: Expenses + Expense Categories (non-additive).
@@ -687,7 +676,6 @@ create index if not exists idx_expenses_spent_at on public.expenses(spent_at);
 drop trigger if exists trg_expenses_updated_at on public.expenses;
 create trigger trg_expenses_updated_at before insert or update on public.expenses
   for each row execute function public.set_updated_at();
-
 
 -- ####### SOURCE: supabase/migrations/0007_users_roles_security.sql #######
 -- =============================================================================
@@ -771,7 +759,6 @@ create table if not exists public.audit_logs (
 );
 create index if not exists idx_audit_logs_created on public.audit_logs(created_at);
 
-
 -- ####### SOURCE: supabase/migrations/0008_rls_policies.sql #######
 -- =============================================================================
 -- 0008_rls_policies.sql  —  Phase 8: Row Level Security for EVERY table (Rule 5)
@@ -821,7 +808,6 @@ $$;
 --   where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity
 --     and not exists (select 1 from pg_policy p where p.polrelid = c.oid);
 
-
 -- ####### SOURCE: supabase/migrations/0009_storage_buckets.sql #######
 -- =============================================================================
 -- 0009_storage_buckets.sql  —  Phase 9: Storage bucket for product images + logo.
@@ -861,7 +847,6 @@ create policy "product_images_delete" on storage.objects
 -- Ensure the ANON/AUTHENTICATED roles can call the RPCs (PostgREST exposure).
 grant execute on function public.next_invoice_number() to anon, authenticated;
 grant execute on function public.create_sale_atomic(uuid, jsonb, jsonb) to anon, authenticated;
-
 
 -- ####### SOURCE: supabase/migrations/0010_purchase_records.sql #######
 -- =============================================================================
@@ -903,7 +888,6 @@ alter table public.purchase_records enable row level security;
 drop policy if exists purchase_records_all_access on public.purchase_records;
 create policy purchase_records_all_access on public.purchase_records
   for all to anon, authenticated using (true) with check (true);
-
 
 -- ####### SOURCE: supabase/migrations/0011_history_and_features.sql #######
 -- =============================================================================
@@ -1082,7 +1066,6 @@ begin
 end;
 $$;
 
-
 -- ####### SOURCE: supabase/migrations/0012_actor_columns_to_text.sql #######
 -- =============================================================================
 -- 0012_actor_columns_to_text.sql  —  Fix: actor/variant/reference id columns.
@@ -1127,7 +1110,6 @@ alter table public.expenses           alter column user_id     type text using u
 
 alter table public.product_addons     alter column addon_product_id type text using addon_product_id::text;
 
-
 -- ####### SOURCE: supabase/migrations/0013_bundle_operations.sql #######
 -- 0013_bundle_operations.sql
 -- PHASE 2 — Cloud atomicity for Atomic Action Bundles (AGENTS.md §1.5.4).
@@ -1163,105 +1145,101 @@ create policy bundle_operations_all on public.bundle_operations
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 2. Generic atomic bundle applier
 -- ─────────────────────────────────────────────────────────────────────────────
--- 0031_supabase_auth_strict_rls.sql
--- ============================================================================
--- SUPABASE AUTH SESSIONS + STRICT AUTHENTICATED-ONLY RLS (clone-ready)
--- ============================================================================
 create or replace function public.apply_bundle(
   p_operation_id text,
   p_action       text,
   p_rows         jsonb
 ) returns jsonb
 language plpgsql
-security definer
-set search_path = public, pg_temp
-as $
+as $$
 declare
-  v_denied text[] := array['bundle_operations','repair_quarantine','_migrations','sync_pull_cursor','sync_queue','sequence_registry'];
+  -- Allowlist mirrors SYNCED_TABLES (localSchema.ts). Only these tables may be written.
+  v_allowed text[] := array[
+    'store_settings','receipt_settings','categories','suppliers','products',
+    'product_variants','product_images','discounts','bundles','bundle_items',
+    'inventory_ledger','sales','sale_items','sale_voids','sale_refunds',
+    'payment_modes','payments','customers','customer_ledger',
+    'expense_categories','expenses','purchase_records','roles','staff_users','audit_logs',
+    'stock_history','variant_stock_history','price_history','sale_audit_log',
+    'toppings','product_addons','salesmen','purchase_orders','purchase_order_items'
+  ];
+  -- Append-only tables (APPEND_ONLY_TABLES) never UPDATE/DELETE; conflict on operation_id.
   v_append_only text[] := array[
     'inventory_ledger','sale_items','sale_voids','sale_refunds',
     'payments','customer_ledger','audit_logs',
-    'stock_history','variant_stock_history','price_history','sale_audit_log',
-    'barcode_print_log'
+    'stock_history','variant_stock_history','price_history','sale_audit_log'
   ];
-  v_existing jsonb; v_found boolean; v_row jsonb; v_table text; v_op text; v_payload jsonb;
-  v_cols text; v_set text; v_count integer := 0; v_result jsonb;
-  v_seq_col text; v_val text; v_num_txt text; v_prefix text; v_width int;
-  v_maxnum bigint; v_newnum bigint; v_newval text; v_try int;
-  v_renumbered jsonb := '[]'::jsonb;
+  v_existing   jsonb;
+  v_found      boolean;
+  v_row        jsonb;
+  v_table      text;
+  v_op         text;
+  v_payload    jsonb;
+  v_set        text;
+  v_count      integer := 0;
+  v_result     jsonb;
 begin
-  select true, result into v_found, v_existing from public.bundle_operations where operation_id = p_operation_id;
-  if v_found then return coalesce(v_existing, jsonb_build_object('replayed', true)); end if;
+  -- Idempotent replay: if this action already ran, return the original stored result.
+  select true, result into v_found, v_existing
+    from public.bundle_operations where operation_id = p_operation_id;
+  if v_found then
+    return coalesce(v_existing, jsonb_build_object('replayed', true));
+  end if;
 
+  -- Apply every row inside THIS function's single transaction.
   for v_row in select * from jsonb_array_elements(coalesce(p_rows, '[]'::jsonb)) loop
-    v_table := v_row->>'table'; v_op := v_row->>'op'; v_payload := v_row->'payload';
+    v_table   := v_row->>'table';
+    v_op      := v_row->>'op';
+    v_payload := v_row->'payload';
 
-    if v_table is null or v_table = any(v_denied) or to_regclass('public.' || v_table) is null then
+    if v_table is null or not (v_table = any(v_allowed)) then
       raise exception 'apply_bundle: table % not allowed', v_table;
     end if;
-    if v_payload is null then raise exception 'apply_bundle: null payload for table %', v_table; end if;
+    if v_payload is null then
+      raise exception 'apply_bundle: null payload for table %', v_table;
+    end if;
 
     if v_op = 'delete' then
-      execute format('delete from public.%I where id::text = $1', v_table) using (v_payload->>'id');
+      execute format('delete from public.%I where id = $1', v_table)
+        using (v_payload->>'id');
+
+    elsif v_table = any(v_append_only) then
+      -- Immutable history: insert, and on replay never rewrite (conflict on operation_id).
+      execute format(
+        'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1)
+           on conflict (operation_id) do nothing', v_table, v_table)
+        using v_payload;
+
     else
-      select string_agg(format('%I', k), ', ') into v_cols from jsonb_object_keys(v_payload) k;
-      if v_cols is null then raise exception 'apply_bundle: empty payload for table %', v_table; end if;
+      -- Non-additive: upsert on the stable PK; update only the columns present in payload.
+      select string_agg(format('%I = excluded.%I', k, k), ', ')
+        into v_set
+        from jsonb_object_keys(v_payload) k
+        where k <> 'id';
 
-      if v_table = any(v_append_only) then
-        execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (operation_id) do nothing', v_table, v_cols, v_cols, v_table) using v_payload;
+      if v_set is null then
+        execute format(
+          'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1)
+             on conflict (id) do nothing', v_table, v_table)
+          using v_payload;
       else
-        -- Is this table registered as carrying a cross-device sequence column?
-        select column_name into v_seq_col from public.sequence_registry where table_name = v_table limit 1;
-
-        select string_agg(format('%I = excluded.%I', k, k), ', ') into v_set from jsonb_object_keys(v_payload) k where k <> 'id';
-
-        v_try := 0;
-        loop
-          begin
-            if v_set is null then
-              execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (id) do nothing', v_table, v_cols, v_cols, v_table) using v_payload;
-            else
-              execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (id) do update set %s', v_table, v_cols, v_cols, v_table, v_set) using v_payload;
-            end if;
-            exit; -- success
-          exception when unique_violation then
-            -- Only a registered sequence column may be auto-resolved; anything else is a real error.
-            if v_seq_col is null then raise; end if;
-            v_try := v_try + 1;
-            if v_try > 100 then raise exception 'apply_bundle: could not allocate free %.% after 100 tries', v_table, v_seq_col; end if;
-
-            v_val := v_payload->>v_seq_col;
-            if v_val is null then raise; end if;
-
-            -- Split into prefix + trailing numeric part (e.g. 'INV-1016' -> 'INV-' , '1016').
-            v_num_txt := substring(v_val from '(\d+)$');
-            if v_num_txt is null then raise; end if;
-            v_prefix := left(v_val, length(v_val) - length(v_num_txt));
-            v_width := length(v_num_txt);
-
-            -- Next free value = max existing numeric suffix (same prefix) + 1, never below the client's.
-            execute format(
-              'select coalesce(max((substring(%I from ''(\d+)$''))::bigint), 0) from public.%I where %I like $1',
-              v_seq_col, v_table, v_seq_col
-            ) into v_maxnum using (v_prefix || '%');
-
-            v_newnum := greatest(v_maxnum, v_num_txt::bigint) + 1;
-            v_newval := v_prefix || lpad(v_newnum::text, v_width, '0');
-
-            v_renumbered := v_renumbered || jsonb_build_object(
-              'table', v_table, 'id', v_payload->>'id', 'column', v_seq_col,
-              'old', v_val, 'new', v_newval
-            );
-            v_payload := jsonb_set(v_payload, array[v_seq_col], to_jsonb(v_newval));
-          end;
-        end loop;
+        execute format(
+          'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1)
+             on conflict (id) do update set %s', v_table, v_table, v_set)
+          using v_payload;
       end if;
     end if;
+
     v_count := v_count + 1;
   end loop;
 
-  v_result := jsonb_build_object('ok', true, 'action', p_action, 'rows_applied', v_count, 'renumbered', v_renumbered);
-  insert into public.bundle_operations (operation_id, action, result) values (p_operation_id, p_action, v_result) on conflict (operation_id) do nothing;
+  v_result := jsonb_build_object('ok', true, 'action', p_action, 'rows_applied', v_count);
+
+  -- Record the action for idempotency. If a concurrent replay already inserted it, keep theirs.
+  insert into public.bundle_operations (operation_id, action, result)
+    values (p_operation_id, p_action, v_result)
+    on conflict (operation_id) do nothing;
+
   return v_result;
 end;
 $$;
@@ -1691,19 +1669,51 @@ create trigger trg_media_assets_updated_at
   before insert or update on public.media_assets
   for each row execute function public.set_updated_at();
 
-
 -- ####### SOURCE: supabase/migrations/0024_bundle_barcode.sql #######
+-- 0024_bundle_barcode.sql
+-- Bundles can now carry their own scannable barcode (like products), so a single scan adds the
+-- whole deal to the cart and a bundle label can be printed. Additive, idempotent — matches the
+-- product barcode pattern. apply_bundle inserts only the columns present in the payload, so no
+-- RPC change is needed; the pull layer picks up the new column via SELECT *.
+
 alter table public.bundles add column if not exists barcode text;
+
+-- Fast lookup on scan (barcodes are not forced unique: a shop may legitimately reprint/duplicate,
+-- and product/bundle spaces can overlap — the scan path resolves product first, then bundle).
 create index if not exists idx_bundles_barcode on public.bundles(barcode);
 
-
 -- ####### SOURCE: supabase/migrations/0025_apply_bundle_sequence_renumber.sql #######
+-- 0025_apply_bundle_sequence_renumber.sql
+-- ============================================================================
+-- SERVER-AUTHORITATIVE SEQUENCE NUMBERS (AGENTS.md §1.7 / cross-device safety)
+-- ============================================================================
+-- Problem: two offline devices generate the same optimistic sequence number
+-- (e.g. invoice INV-1016). When both come online the second push fails with
+-- 23505 on a UNIQUE column (sales_invoice_number_key) and parks as a permanent
+-- Failed bundle forever. Numbers were only ever guessed device-locally.
+--
+-- Fix (generic, not per-domain code): a `sequence_registry` maps a synced table
+-- to its sequence column. Inside apply_bundle, an insert into a registered table
+-- tries the client's optimistic value first; on a unique violation of that
+-- column it RE-ALLOCATES the next free value server-side (max+1, prefix/pad
+-- preserved) inside the SAME transaction and retries — collision-proof, zero
+-- data loss, no user-facing error. Any renumbering is returned in the RPC
+-- result as `renumbered: [{table,id,column,old,new}]` so each device silently
+-- patches its local row. Idempotency on operation_id is unchanged.
+--
+-- Adding a new auto-numbered domain = INSERT one row into sequence_registry
+-- (no new code). This is the ONLY approved way to allocate a cross-device
+-- sequence number.
+-- ============================================================================
+
 create table if not exists public.sequence_registry (
   table_name  text not null,
   column_name text not null,
   primary key (table_name, column_name)
 );
 
+-- Live sequence today: sales.invoice_number. Future domains (purchase_orders.po_number,
+-- expense vouchers, etc.) just add their row here — apply_bundle covers them automatically.
 insert into public.sequence_registry (table_name, column_name)
 values ('sales', 'invoice_number')
 on conflict do nothing;
@@ -1748,6 +1758,7 @@ begin
       if v_table = any(v_append_only) then
         execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (operation_id) do nothing', v_table, v_cols, v_cols, v_table) using v_payload;
       else
+        -- Is this table registered as carrying a cross-device sequence column?
         select column_name into v_seq_col from public.sequence_registry where table_name = v_table limit 1;
 
         select string_agg(format('%I = excluded.%I', k, k), ', ') into v_set from jsonb_object_keys(v_payload) k where k <> 'id';
@@ -1760,8 +1771,9 @@ begin
             else
               execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (id) do update set %s', v_table, v_cols, v_cols, v_table, v_set) using v_payload;
             end if;
-            exit;
+            exit; -- success
           exception when unique_violation then
+            -- Only a registered sequence column may be auto-resolved; anything else is a real error.
             if v_seq_col is null then raise; end if;
             v_try := v_try + 1;
             if v_try > 100 then raise exception 'apply_bundle: could not allocate free %.% after 100 tries', v_table, v_seq_col; end if;
@@ -1769,11 +1781,13 @@ begin
             v_val := v_payload->>v_seq_col;
             if v_val is null then raise; end if;
 
+            -- Split into prefix + trailing numeric part (e.g. 'INV-1016' -> 'INV-' , '1016').
             v_num_txt := substring(v_val from '(\d+)$');
             if v_num_txt is null then raise; end if;
             v_prefix := left(v_val, length(v_val) - length(v_num_txt));
             v_width := length(v_num_txt);
 
+            -- Next free value = max existing numeric suffix (same prefix) + 1, never below the client's.
             execute format(
               'select coalesce(max((substring(%I from ''(\d+)$''))::bigint), 0) from public.%I where %I like $1',
               v_seq_col, v_table, v_seq_col
@@ -1801,7 +1815,7 @@ end;
 $$;
 
 grant execute on function public.apply_bundle(text, text, jsonb) to anon, authenticated;
- 
+
 -- ####### SOURCE: supabase/migrations/0026_backfill_initial_purchase_records.sql #######
 -- 0026_backfill_initial_purchase_records.sql
 -- Backfill purchase_records for existing active products with initial stock or positive stock
@@ -1855,10 +1869,18 @@ where p.active = 1
     where pr.product_id = p.id
       and pr.deleted_at is null
   );
- 
+
 -- ####### SOURCE: supabase/migrations/0027_barcode_print_log.sql #######
 -- 0027_barcode_print_log.sql
--- Barcode print tracking as an append-only, cloud-direct ledger (replaces localStorage).
+-- ============================================================================
+-- BARCODE PRINT TRACKING → cloud-direct, append-only ledger (AGENTS.md §1.7.5, §2.3)
+-- ============================================================================
+-- Print tracking used to live in browser localStorage, so it was per-device, never
+-- synced, and could double-count on a re-render. This replaces it with an append-only
+-- ledger table: each confirmed print run appends one row per product via a single
+-- atomic bundle. total_printed(product) = SUM(quantity); unprinted = received - printed.
+-- Idempotent on the row operation_id, so a bundle replay never adds duplicate rows.
+-- ============================================================================
 
 create table if not exists public.barcode_print_log (
   id           uuid primary key,
@@ -1879,6 +1901,11 @@ drop policy if exists barcode_print_log_all on public.barcode_print_log;
 create policy barcode_print_log_all on public.barcode_print_log
   for all to anon, authenticated using (true) with check (true);
 
+-- ----------------------------------------------------------------------------
+-- Extend apply_bundle: classify barcode_print_log as append-only so its inserts
+-- take the `on conflict (operation_id) do nothing` branch (idempotent, insert-only).
+-- Copied verbatim from 0025 with the one array entry added.
+-- ----------------------------------------------------------------------------
 create or replace function public.apply_bundle(
   p_operation_id text,
   p_action       text,
@@ -1920,6 +1947,7 @@ begin
       if v_table = any(v_append_only) then
         execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (operation_id) do nothing', v_table, v_cols, v_cols, v_table) using v_payload;
       else
+        -- Is this table registered as carrying a cross-device sequence column?
         select column_name into v_seq_col from public.sequence_registry where table_name = v_table limit 1;
 
         select string_agg(format('%I = excluded.%I', k, k), ', ') into v_set from jsonb_object_keys(v_payload) k where k <> 'id';
@@ -1932,8 +1960,9 @@ begin
             else
               execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (id) do update set %s', v_table, v_cols, v_cols, v_table, v_set) using v_payload;
             end if;
-            exit;
+            exit; -- success
           exception when unique_violation then
+            -- Only a registered sequence column may be auto-resolved; anything else is a real error.
             if v_seq_col is null then raise; end if;
             v_try := v_try + 1;
             if v_try > 100 then raise exception 'apply_bundle: could not allocate free %.% after 100 tries', v_table, v_seq_col; end if;
@@ -1941,11 +1970,13 @@ begin
             v_val := v_payload->>v_seq_col;
             if v_val is null then raise; end if;
 
+            -- Split into prefix + trailing numeric part (e.g. 'INV-1016' -> 'INV-' , '1016').
             v_num_txt := substring(v_val from '(\d+)$');
             if v_num_txt is null then raise; end if;
             v_prefix := left(v_val, length(v_val) - length(v_num_txt));
             v_width := length(v_num_txt);
 
+            -- Next free value = max existing numeric suffix (same prefix) + 1, never below the client's.
             execute format(
               'select coalesce(max((substring(%I from ''(\d+)$''))::bigint), 0) from public.%I where %I like $1',
               v_seq_col, v_table, v_seq_col
@@ -1975,12 +2006,14 @@ $$;
 grant execute on function public.apply_bundle(text, text, jsonb) to anon, authenticated;
 
 -- ####### SOURCE: supabase/migrations/0028_clean_store_phone.sql #######
--- Migration 0028: Clean store_phone trailing decimals and restore leading zero
-UPDATE public.store_settings
+-- Migration 0027: Clean store_phone trailing decimals and restore leading zero
+-- Fixes numeric coercion bug where phone numbers like '03224444692' were coerced to float '3224444692.0'
+
+UPDATE store_settings
 SET store_phone = REGEXP_REPLACE(store_phone, '\.0+$', '')
 WHERE store_phone ~ '\.0+$';
 
-UPDATE public.store_settings
+UPDATE store_settings
 SET store_phone = '0' || store_phone
 WHERE store_phone ~ '^3[0-9]{9}$';
 
@@ -2062,6 +2095,109 @@ create policy migrations_service_role_read on public._migrations
   for select to service_role using (true);
 
 -- ####### SOURCE: supabase/migrations/0031_supabase_auth_strict_rls.sql #######
+-- 0031_supabase_auth_strict_rls.sql
+-- ============================================================================
+-- SUPABASE AUTH SESSIONS + STRICT AUTHENTICATED-ONLY RLS (clone-ready)
+-- ============================================================================
+create or replace function public.apply_bundle(
+  p_operation_id text,
+  p_action       text,
+  p_rows         jsonb
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $
+declare
+  v_denied text[] := array['bundle_operations','repair_quarantine','_migrations','sync_pull_cursor','sync_queue','sequence_registry'];
+  v_append_only text[] := array[
+    'inventory_ledger','sale_items','sale_voids','sale_refunds',
+    'payments','customer_ledger','audit_logs',
+    'stock_history','variant_stock_history','price_history','sale_audit_log',
+    'barcode_print_log'
+  ];
+  v_existing jsonb; v_found boolean; v_row jsonb; v_table text; v_op text; v_payload jsonb;
+  v_cols text; v_set text; v_count integer := 0; v_result jsonb;
+  v_seq_col text; v_val text; v_num_txt text; v_prefix text; v_width int;
+  v_maxnum bigint; v_newnum bigint; v_newval text; v_try int;
+  v_renumbered jsonb := '[]'::jsonb;
+begin
+  select true, result into v_found, v_existing from public.bundle_operations where operation_id = p_operation_id;
+  if v_found then return coalesce(v_existing, jsonb_build_object('replayed', true)); end if;
+
+  for v_row in select * from jsonb_array_elements(coalesce(p_rows, '[]'::jsonb)) loop
+    v_table := v_row->>'table'; v_op := v_row->>'op'; v_payload := v_row->'payload';
+
+    if v_table is null or v_table = any(v_denied) or to_regclass('public.' || v_table) is null then
+      raise exception 'apply_bundle: table % not allowed', v_table;
+    end if;
+    if v_payload is null then raise exception 'apply_bundle: null payload for table %', v_table; end if;
+
+    if v_op = 'delete' then
+      execute format('delete from public.%I where id::text = $1', v_table) using (v_payload->>'id');
+    else
+      select string_agg(format('%I', k), ', ') into v_cols from jsonb_object_keys(v_payload) k;
+      if v_cols is null then raise exception 'apply_bundle: empty payload for table %', v_table; end if;
+
+      if v_table = any(v_append_only) then
+        execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (operation_id) do nothing', v_table, v_cols, v_cols, v_table) using v_payload;
+      else
+        -- Is this table registered as carrying a cross-device sequence column?
+        select column_name into v_seq_col from public.sequence_registry where table_name = v_table limit 1;
+
+        select string_agg(format('%I = excluded.%I', k, k), ', ') into v_set from jsonb_object_keys(v_payload) k where k <> 'id';
+
+        v_try := 0;
+        loop
+          begin
+            if v_set is null then
+              execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (id) do nothing', v_table, v_cols, v_cols, v_table) using v_payload;
+            else
+              execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1) on conflict (id) do update set %s', v_table, v_cols, v_cols, v_table, v_set) using v_payload;
+            end if;
+            exit; -- success
+          exception when unique_violation then
+            -- Only a registered sequence column may be auto-resolved; anything else is a real error.
+            if v_seq_col is null then raise; end if;
+            v_try := v_try + 1;
+            if v_try > 100 then raise exception 'apply_bundle: could not allocate free %.% after 100 tries', v_table, v_seq_col; end if;
+
+            v_val := v_payload->>v_seq_col;
+            if v_val is null then raise; end if;
+
+            -- Split into prefix + trailing numeric part (e.g. 'INV-1016' -> 'INV-' , '1016').
+            v_num_txt := substring(v_val from '(\d+)$');
+            if v_num_txt is null then raise; end if;
+            v_prefix := left(v_val, length(v_val) - length(v_num_txt));
+            v_width := length(v_num_txt);
+
+            -- Next free value = max existing numeric suffix (same prefix) + 1, never below the client's.
+            execute format(
+              'select coalesce(max((substring(%I from ''(\d+)$''))::bigint), 0) from public.%I where %I like $1',
+              v_seq_col, v_table, v_seq_col
+            ) into v_maxnum using (v_prefix || '%');
+
+            v_newnum := greatest(v_maxnum, v_num_txt::bigint) + 1;
+            v_newval := v_prefix || lpad(v_newnum::text, v_width, '0');
+
+            v_renumbered := v_renumbered || jsonb_build_object(
+              'table', v_table, 'id', v_payload->>'id', 'column', v_seq_col,
+              'old', v_val, 'new', v_newval
+            );
+            v_payload := jsonb_set(v_payload, array[v_seq_col], to_jsonb(v_newval));
+          end;
+        end loop;
+      end if;
+    end if;
+    v_count := v_count + 1;
+  end loop;
+
+  v_result := jsonb_build_object('ok', true, 'action', p_action, 'rows_applied', v_count, 'renumbered', v_renumbered);
+  insert into public.bundle_operations (operation_id, action, result) values (p_operation_id, p_action, v_result) on conflict (operation_id) do nothing;
+  return v_result;
+end;
+$$;
+
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 2. Lock down schema + functions
 -- ─────────────────────────────────────────────────────────────────────────────

@@ -13,8 +13,8 @@ no manual dashboard clicking (Rule 11 / Section 2.14).
 ## Prerequisites
 `.env.local` at the repo root (already populated — do **not** recreate the project):
 ```
-VITE_SUPABASE_URL=            # client (anon)
-VITE_SUPABASE_ANON_KEY=       # client (anon)
+VITE_SUPABASE_URL=            # client (authenticated)
+VITE_SUPABASE_ANON_KEY=       # client (authenticated)
 SUPABASE_SERVICE_ROLE_KEY=    # server/sync only — never in client bundle
 SUPABASE_MGMT_API_KEY=        # tooling (migrations/provisioning)
 SUPABASE_REF=                 # project ref
@@ -61,12 +61,12 @@ run `MASTER_SCHEMA.sql` once (via the SQL editor or the Management API `database
 
 ## ⚠️ Security note (single-shop model — KNOWN LIMITATION)
 Staff login is app-level (local hash compare), not Supabase Auth, so the client uses the ANON
-key with no per-user session. RLS policies therefore grant `anon` CRUD on single-shop business
+key with no per-user session. RLS policies therefore grant `authenticated` CRUD on single-shop business
 tables and on the `product-images` / `pos-backups` storage buckets. Anyone holding the shipped
-anon key can read/write business data and storage objects.
+authenticated key can read/write business data and storage objects.
 
 Mitigations already in place: `_migrations` has RLS enabled with a `service_role`-only policy (no
-anon/authenticated access; management API / service role only); `sequence_registry` is read-only for anon; `bundle_operations`,
+authenticated/authenticated access; management API / service role only); `sequence_registry` is read-only for authenticated; `bundle_operations`,
 `repair_quarantine` and other infra tables are excluded from `apply_bundle`; backup encryption
 secrets are never derived from public identifiers (per-device random secret or user password).
 Full hardening requires device-level Supabase Auth (plan Section 6.5) to enable revocation and
