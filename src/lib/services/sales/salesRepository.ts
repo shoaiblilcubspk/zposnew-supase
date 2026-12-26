@@ -130,6 +130,76 @@ export async function batchHydrateSaleItems(saleRows: any[]): Promise<Sale[]> {
   return saleRows.map((r: any) => mapSqliteSale(r, itemsBySaleId.get(r.id) || [], paymentsBySaleId.get(r.id)));
 }
 
+/**
+ * Hydrate each item's refundedQuantity from the append-only sale_refunds ledger.
+ * Refund rows store items_json (index, productId/variantId, qty); legacy rows without an
+ * index fall back to the first matching product+variant line (same rule as refundCoordinator).
+ */
+export async function hydrateRefundedQuantities(sales: Sale[]): Promise<Sale[]> {
+  if (sales.length === 0) return sales;
+  const withItems = sales.filter((s) => Array.isArray(s.items) && s.items.length > 0);
+  if (withItems.length === 0) return sales;
+
+  const placeholders = withItems.map(() => '?').join(',');
+  const refundRows = await localQuery<any>(
+    `SELECT sale_id, items_json FROM sale_refunds
+     WHERE sale_id IN (${placeholders}) ORDER BY created_at ASC, id ASC;`,
+    withItems.map((s) => s.id)
+  );
+
+  const refundsBySale = new Map<string, any[]>();
+  for (const row of refundRows) {
+    let list: any; 
+    try { list = JSON.parse(row.items_json || '[]'); } catch { continue; }
+    const saleId = String(row.sale_id);
+    const bucket = refundsBySale.get(saleId) || [];
+    bucket.push(list);
+    refundsBySale.set(saleId, bucket);
+  }
+
+  return sales.map((sale) => {
+    const refundLists = refundsBySale.get(sale.id);
+    if (!refundLists || !sale.items || sale.items.length === 0) return sale;
+
+    const items = sale.items;
+    const byIndex = new Map<number, number>();
+    const byKey = new Map<string, number[]>();
+    const keyOf = (productId: any, variantId: any) => `${productId || ''}::${variantId || ''}`;
+    items.forEach((item, idx) => {
+      byIndex.set(idx, 0);
+      const key = keyOf(item.product?.id, item.selectedVariantId);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key)!.push(idx);
+    });
+
+    for (const list of refundLists) {
+      if (!Array.isArray(list)) continue;
+      for (const ret of list) {
+        const qty = Math.abs(Number(ret?.qty ?? ret?.quantity) || 0);
+        if (qty <= 0) continue;
+        const rawIdx = Number(ret?.index);
+        if (ret && ret.index !== undefined && Number.isInteger(rawIdx) && byIndex.has(rawIdx)) {
+          byIndex.set(rawIdx, (byIndex.get(rawIdx) || 0) + qty);
+          continue;
+        }
+        const key = keyOf(ret?.productId ?? ret?.product_id, ret?.variantId ?? ret?.variant_id);
+        const matchIdx = byKey.get(key)?.[0];
+        if (matchIdx !== undefined) {
+          byIndex.set(matchIdx, (byIndex.get(matchIdx) || 0) + qty);
+        }
+      }
+    }
+
+    return {
+      ...sale,
+      items: items.map((item, idx) => ({
+        ...item,
+        refundedQuantity: Math.min(Number(item.quantity) || 0, byIndex.get(idx) || 0),
+      })),
+    };
+  });
+}
+
 export async function getRecentSales(limit = 100): Promise<Sale[]> {
   const rows = await localQuery<any>(
     `SELECT * FROM sales WHERE status NOT IN ('deleted', 'void') ORDER BY sold_at DESC LIMIT ?;`,

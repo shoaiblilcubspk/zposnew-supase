@@ -4,7 +4,7 @@
  * Backups are DB-data only (zero binary media) for minimal bandwidth and zero cloud cost.
  */
 
-import { supabase } from '../../data/supabaseClient';
+import { getSupabase } from '../../data/supabaseClient';
 import { createEncryptedBackup } from './backupEngine';
 import { getDeviceProfile } from '../deviceIdentity';
 import JSZip from 'jszip';
@@ -98,6 +98,7 @@ export async function uploadDatabaseToCloud(password?: string): Promise<{
 
     // 2. Upload to private Supabase bucket: pos-backups
     const uploadPath = `shop_${shopId}/${finalUploadFilename}`;
+    const supabase = getSupabase();
     const { data, error } = await supabase.storage
       .from(BUCKET_NAME)
       .upload(uploadPath, blobToUpload, {
