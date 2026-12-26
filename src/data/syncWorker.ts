@@ -12,13 +12,12 @@
  * - Uses the ANON client + authenticated session only (Rule 6). No service-role key here.
  */
 
-import { getSupabase, isSupabaseConfigured } from './supabaseClient';
+import { getSupabase } from './supabaseClient';
 import { hasCloudSession, ensureCloudSession } from './cloudAuth';
 import {
   getPending, markSynced, markError, markFailed, pruneSynced, countPending,
   requeueRecoverable, isDuplicateKeyError, MAX_RECOVERABLE_RETRIES, type SyncQueueRow,
 } from './syncQueue';
-import { APPEND_ONLY_TABLES, type SyncedTable } from './localSchema';
 import { runExclusiveTransaction } from './localDb';
 
 /** One server-assigned renumber (see apply_bundle sequence-renumber, migration 0025). */

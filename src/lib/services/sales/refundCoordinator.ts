@@ -23,12 +23,6 @@ import { buildSaleAuditLogOp } from '../auditLogService';
 import { safeRandomUUID } from '../../crypto/uuid';
 import { getCurrentActor } from '../../auth/actor';
 
-interface LineAmounts {
-  qty: number;
-  subtotal: number;
-  lineTotal: number;
-}
-
 function round2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
 }

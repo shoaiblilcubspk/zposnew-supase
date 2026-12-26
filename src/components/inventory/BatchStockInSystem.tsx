@@ -3,7 +3,6 @@ import { useState, useMemo } from 'react';
 import { Save, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SharedSearchBar, SharedProductList } from '../../shared/modules/search-and-list';
-import { productsService } from '../../lib/services';
 import { sonner } from '../../lib/sonner';
 import { Product } from '../../types';
 import { formatCurrency } from '../../lib/currencies';

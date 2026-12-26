@@ -1,6 +1,6 @@
 import { useCustomersStore, useExpensesStore, useInventoryStore, usePaymentsStore, useProductsStore, useSalesStore, useSettingsStore, useUsersStore } from '../../stores';
 import { useState, useMemo } from 'react';
-import { getEffectiveTotal, getNetRevenue } from '../../lib/reportsUtils';
+import { getNetRevenue } from '../../lib/reportsUtils';
 import { useReportFilters } from './hooks/useReportFilters';
 import { useSalesStats } from './hooks/useSalesStats';
 import { useExpenseStats } from './hooks/useExpenseStats';

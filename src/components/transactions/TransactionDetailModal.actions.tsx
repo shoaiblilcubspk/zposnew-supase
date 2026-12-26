@@ -32,7 +32,6 @@ export function useTransactionDetailActions({
   onNavigate,
   detailNavigate,
   setIsRefundModalOpen,
-  profile,
   currency,
 }: TransactionDetailActionsParams) {
   const [supervisorGate, setSupervisorGate] = useState<SupervisorGate>(null);

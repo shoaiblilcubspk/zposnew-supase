@@ -124,7 +124,8 @@
   (idempotent on `operation_id`). Per row: `delete` → DELETE by id; append-only table → INSERT
   … ON CONFLICT (operation_id) DO NOTHING (Rule 7); non-additive → INSERT … ON CONFLICT (id)
   DO UPDATE. Any row error rolls back the whole bundle → zero partial cloud rows. Table name is
-  allowlist-checked against the 34 synced tables. Since 0031 it is `SECURITY DEFINER` with
+  validated against existing `public` tables (infra deny-list excluded; future synced tables
+  work with no RPC change). Since 0031 it is `SECURITY DEFINER` with
   `search_path = public, pg_temp` and EXECUTE granted only to `authenticated` + `service_role`.
 - **0014**: delete op casts `id::text = $1` so it works for uuid and text primary keys
   (fixes SQLSTATE 42883 "uuid = text").

@@ -8,6 +8,7 @@ export default tseslint.config(
   {
     ignores: [
       'dist',
+      '.kilo',
       // Vendored reference codebase — not part of this app's build/lint scope
       'nextera-pos-system-main',
     ],

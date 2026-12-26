@@ -6,7 +6,7 @@ import { sonner } from '../../lib/sonner';
 import { Button } from '../../shared/ui';
 
 export function PasswordChange() {
-  const { updatePassword, profile, user } = useAuth();
+  const { updatePassword, profile } = useAuth();
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');

@@ -1,5 +1,4 @@
 import { Sale } from '../../types';
-import { getAmountByMethod } from '../../lib/services';
 import { getEffectiveTotal } from '../../lib/reportsUtils';
 import { getCurrentActor } from '../../lib/auth/actor';
 import { formatAppDate, formatAppTime } from '../../lib/dateUtils';

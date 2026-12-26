@@ -103,6 +103,11 @@ node scripts/supabase-migrate.mjs --status
   `updated_at`) — products, categories, suppliers, inventory_ledger, sales, sale_items,
   payments, customers, customer_ledger, expenses, purchase_records, bundles, staff_users,
   roles, history/audit tables, etc. (see `supabase/SCHEMA.md`).
+- **Actor trace & sale soft-delete (migration 0033)**: every synced write carries the
+  logged-in staff UUID + real name (`actor_id`, `created_by_id`, `voided_by_id`,
+  `refunded_by_id`, `performed_by_id`, `cashier_id`); deleting a sale is a tombstone
+  (`sales.deleted_at` + `status = 'deleted'`) so refunded/partial deletes reverse only the
+  remaining stock/money and the deletion propagates on pull.
 - **RLS (migration 0031)**: enabled on every public table with explicit policies. Business
   tables: `SELECT` for `authenticated` only (pull path) + `SELECT` grant. Infra tables
   (`_migrations`, `bundle_operations`, `repair_quarantine`, `sequence_registry`):
@@ -169,8 +174,11 @@ is persisted and auto-refreshed for cloud push/pull/storage.
 
 ## 8. Verification checklist (prove the clone works)
 - [ ] `node scripts/supabase-migrate.mjs --status` → all migrations `[x]`.
-- [ ] Migrations applied count includes `0031_supabase_auth_strict_rls.sql` and
-      `0032_server_authoritative_stock_recompute.sql`.
+- [ ] Migrations applied count includes `0031_supabase_auth_strict_rls.sql`,
+      `0032_server_authoritative_stock_recompute.sql` and
+      `0033_actor_trace_and_sale_soft_delete.sql`.
+- [ ] `sales.deleted_at` + actor-id columns exist; deleting a bill soft-deletes it and
+      ledger/audit rows carry the logged-in staff name + id.
 - [ ] App boots; login `admin/admin` works (fresh device triggers `staff-auth` + pull).
 - [ ] Create a product (with an image) → it appears; image loads (resolves from the bucket).
 - [ ] Make a sale → stock drops, payment recorded, appears in Sales.

@@ -73,7 +73,7 @@ export function useCheckoutPayment({
   const appSalesmen = useUsersStore(s => s.salesmen);
   const appUsers = useUsersStore(s => s.users);
   
-  const { user, profile } = useAuth();
+  const { profile } = useAuth();
   const generateInvoice = useInvoiceGeneration();
 
   const refreshAffectedProducts = async (sales: (Sale | undefined)[]) => {

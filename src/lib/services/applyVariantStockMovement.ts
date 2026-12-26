@@ -70,8 +70,8 @@ export async function applyVariantStockMovement(params: {
 
   let purchaseId: string | null = null;
   let nowIso = '';
-  let vCost = variant.cost || product.cost || 0;
-  let vPrice = variant.price || product.price || 0;
+  const vCost = variant.cost || product.cost || 0;
+  const vPrice = variant.price || product.price || 0;
   if (changeQty !== 0 && (params.type === 'adjustment' || params.type === 'initial' || params.type === 'purchase')) {
     purchaseId = safeRandomUUID();
     nowIso = (params.createdAt || new Date()).toISOString();

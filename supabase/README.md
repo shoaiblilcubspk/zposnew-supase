@@ -91,3 +91,7 @@ then run `node scripts/supabase-migrate.mjs` to apply the auth hardening config 
   has an authenticated session; auth/RLS errors are retryable, never marked permanently failed.
 - `apply_bundle` (0032) recomputes `products.stock` from `inventory_ledger` for every product
   touched by a ledger row in the bundle, so concurrent offline devices never drift stock.
+- Migration 0033 adds actor trace columns (`actor_id`, `created_by_id`, `voided_by_id`,
+  `refunded_by_id`, `performed_by_id`, `cashier_id`, `purchase_records.reference_id`) and the
+  `sales.deleted_at` soft-delete tombstone; `apply_bundle` accepts them automatically through
+  its `jsonb_populate_record` insert path.

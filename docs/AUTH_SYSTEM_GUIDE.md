@@ -68,7 +68,7 @@ Copy these into the new project (paths are from this repo):
 | `src/lib/auth/pinCrypto.ts` | PBKDF2 hashing + verify, recovery-code generation |
 | `src/lib/auth/localAuthService.ts` | login, lockout, first-launch, bootstrap admin, recovery reset |
 | `src/lib/auth/recoveryService.ts` | change PIN, rotate recovery code, admin PIN reset |
-| `src/lib/auth/actor.ts` | `resolveActorName(profile)` → who-did-it string for audit rows |
+| `src/lib/auth/actor.ts` | `resolveActorName(profile)` + `getCurrentActor()` → logged-in staff `{ id, name, role }` for audit/ledger actor columns |
 | `src/lib/services/users/userRepository.ts` | create/update/delete(disable)/list users + role/permission mapping |
 | `src/lib/permissions.ts` | RBAC matrix + `can(role, action)` |
 | `src/context/AuthContext.tsx` | React provider: `useAuth()`, session persistence, cloud session bridge |
@@ -78,6 +78,7 @@ Copy these into the new project (paths are from this repo):
 | `supabase/migrations/0007_users_roles_security.sql` | cloud `roles` + `staff_users` + `audit_logs` + default admin |
 | `supabase/migrations/0008_rls_policies.sql` | RLS enable + policy for every table (superseded by 0031) |
 | `supabase/migrations/0031_supabase_auth_strict_rls.sql` | `SECURITY DEFINER apply_bundle`, authenticated-only RLS, anon revoke |
+| `supabase/migrations/0033_actor_trace_and_sale_soft_delete.sql` | actor UUID/text trace columns + `sales.deleted_at` soft-delete tombstone |
 | `supabase/functions/staff-auth/index.ts` | Edge Function: verify staff password, provision Auth user, return session |
 
 Dependencies: `@noble/hashes` (pure-JS PBKDF2 fallback), `@supabase/supabase-js`, and your

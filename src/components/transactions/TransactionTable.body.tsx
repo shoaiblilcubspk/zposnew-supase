@@ -4,7 +4,6 @@ import { Eye, Printer, Edit, Trash2, Hash, Package, UserCheck, Tag } from 'lucid
 import { formatAppDate, formatAppTime } from '../../lib/dateUtils';
 import { formatCurrency } from '../../lib/currencies';
 import { Sale } from '../../types';
-import { useAuth } from '../../context/AuthContext';
 import { useCartStore, useCustomersStore, useSalesStore } from '../../stores';
 import { salesService } from '../../lib/services';
 import { sonner } from '../../lib/sonner';
@@ -50,7 +49,6 @@ export function TransactionTable({
   isLoading = false,
 }: TransactionTableProps) {
   const navigate = useNavigate();
-  const { profile } = useAuth();
   const appCustomers = useCustomersStore(s => s.customers);
 
   const getItemCount = (tx: Sale) => {
