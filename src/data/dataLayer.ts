@@ -17,7 +17,7 @@
  * devices' changes appear without a manual reload (AGENTS.md §2.10).
  */
 
-import { initLocalDb } from './localDb';
+import { initLocalDb, flushLocalDb } from './localDb';
 import { startSyncWorker, flushQueue } from './syncWorker';
 import { pullAll, needsBootstrap, forceFullResync } from './pullSync';
 
@@ -71,6 +71,13 @@ async function executePull(
         await refreshAllStoresFromLocalDb();
       } catch (err) {
         console.warn('[dataLayer] store re-hydration after pull failed:', err);
+      }
+      // Mobile PWA (sql.js/WASM) persists debounced to IndexedDB. Flush the freshly pulled
+      // rows immediately so a reload/background kill can never roll the mirror back.
+      try {
+        await flushLocalDb();
+      } catch (err) {
+        console.warn('[dataLayer] local mirror flush after pull failed:', err);
       }
     }
     return result;

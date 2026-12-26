@@ -11,6 +11,9 @@
  * pull incomplete and devices kept showing stale data after a header refresh.
  */
 
+import { flushLocalDb } from '../../data/localDb';
+import { flushDb } from '../db';
+
 const SYNC_TIMEOUT_MS = 30_000;
 
 async function runSyncWithTimeout(forceSync: () => Promise<void>): Promise<'ok' | 'timeout'> {
@@ -68,14 +71,27 @@ export async function executeHardRefresh(forceSync?: () => Promise<void>): Promi
   } catch (err) {
     console.error('[HardRefresh] Unexpected error during cleanup:', err);
   } finally {
-    // 4. Mark the outcome so the reloaded app shows the truthful toast.
+    // 4. Persist all pending SQLite writes (mobile PWA sql.js is debounced → IndexedDB).
+    // Without this the reload can read the pre-sync snapshot and inventory differs again.
+    try {
+      await flushLocalDb();
+    } catch (err) {
+      console.warn('[HardRefresh] local mirror flush error:', err);
+    }
+    try {
+      await flushDb();
+    } catch (err) {
+      console.warn('[HardRefresh] legacy DB flush error:', err);
+    }
+
+    // 5. Mark the outcome so the reloaded app shows the truthful toast.
     try {
       sessionStorage.setItem('pos_hard_refresh_toast', syncResult);
     } catch {
       // ignore quota / restricted storage
     }
 
-    // 5. Force native / browser reload across all platforms
+    // 6. Force native / browser reload across all platforms
     if (typeof window !== 'undefined') {
       window.location.reload();
     }

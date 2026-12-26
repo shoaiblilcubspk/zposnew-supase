@@ -7,7 +7,7 @@ import { useAppLoadData } from './useAppLoadData';
 // import { useAppRealtime } from './useAppRealtime';
 import { useAppPersistence } from './useAppPersistence';
 import {
-  clearCloudSession, countFailed, countPending, flushQueue, fullResync,
+  clearCloudSession, countFailed, countPending, flushLocalDb, flushQueue, fullResync,
   getPullStatus, hasCloudSession, isSupabaseConfigured,
 } from '../data';
 import { refreshAllStoresFromLocalDb } from '../lib/sync/storeSync';
@@ -136,6 +136,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         await refreshAllStoresFromLocalDb();
+        await flushLocalDb().catch(() => {});
         const [pendingAfter, failedAfter] = await Promise.all([countPending(), countFailed()]);
         if (flushed.failed > 0 || pendingAfter > 0 || failedAfter > 0) {
           throw new Error(
@@ -144,10 +145,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       } else {
         await refreshAllStoresFromLocalDb();
+        await flushLocalDb().catch(() => {});
       }
     } catch (error) {
       console.error('Manual sync failed:', error);
       await refreshAllStoresFromLocalDb().catch(() => {});
+      await flushLocalDb().catch(() => {});
       throw error;
     }
   };

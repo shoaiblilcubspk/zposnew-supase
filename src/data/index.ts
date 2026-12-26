@@ -10,7 +10,7 @@ export {
 export type { CloudSignInResult, CloudSignInFailureReason } from './cloudAuth';
 export {
   initLocalDb, getLocalDb, localExecute, localQuery, localQueryOne, localTransaction,
-  resetLocalDbForTesting,
+  flushLocalDb, resetLocalDbForTesting,
 } from './localDb';
 export {
   LOCAL_SCHEMA_VERSION, LOCAL_SCHEMA_STATEMENTS, SYNCED_TABLES, APPEND_ONLY_TABLES,

@@ -50,6 +50,19 @@ export async function getLocalDb(): Promise<ISqliteDriver> {
   return driver ?? initLocalDb();
 }
 
+/**
+ * Flush pending debounced writes (wasm/sql.js → IndexedDB; native drivers are already durable)
+ * after waiting for any in-flight exclusive transaction to settle. Used before a PWA reload or
+ * after a cloud pull so the freshly pulled mirror can never be lost on mobile app switch/reload.
+ */
+export async function flushLocalDb(): Promise<void> {
+  await txChain.catch(() => undefined);
+  if (!driver) return;
+  if (typeof driver.flush === 'function') {
+    await driver.flush();
+  }
+}
+
 export async function localExecute(sql: string, params?: SqliteParams): Promise<QueryResult> {
   const db = await getLocalDb();
   return db.execute(sql, params);

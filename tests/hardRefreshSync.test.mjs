@@ -24,6 +24,10 @@ const assert = (cond, msg) => {
 const read = (p) => fs.readFileSync(p, 'utf8');
 
 const hardRefresh = read('src/lib/utils/hardRefresh.ts');
+const dataLayerFlushCheck = () => {
+  const src = read('src/data/dataLayer.ts');
+  return src.includes('flushLocalDb') && src.includes('store re-hydration after pull');
+};
 assert(!hardRefresh.includes('setTimeout(resolve, 600)'), 'hardRefresh has no 600ms sync cutoff');
 assert(
   hardRefresh.includes('runSyncWithTimeout') && hardRefresh.includes('await runSyncWithTimeout(forceSync)'),
@@ -32,6 +36,18 @@ assert(
 assert(
   hardRefresh.indexOf('await runSyncWithTimeout(forceSync)') < hardRefresh.indexOf('window.location.reload()'),
   'cloud sync completes before reload is triggered'
+);
+assert(
+  hardRefresh.includes('await flushLocalDb()') && hardRefresh.includes('await flushDb()'),
+  'pending local SQLite writes are flushed to IndexedDB/disk before reload (mobile PWA)'
+);
+assert(
+  hardRefresh.indexOf('await flushLocalDb()') < hardRefresh.indexOf('window.location.reload()'),
+  'local mirror flush happens before reload'
+);
+assert(
+  dataLayerFlushCheck(),
+  'pull orchestrator flushes local mirror after rows are pulled'
 );
 
 const appCtx = read('src/context/SupabaseAppContext.tsx');
