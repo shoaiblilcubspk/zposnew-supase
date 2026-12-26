@@ -6,7 +6,11 @@ import { useAppLoadData } from './useAppLoadData';
 // Realtime disabled — single-tenant POS, saves bandwidth. Data loads on page load / manual refresh.
 // import { useAppRealtime } from './useAppRealtime';
 import { useAppPersistence } from './useAppPersistence';
-import { clearCloudSession } from '../data/cloudAuth';
+import {
+  clearCloudSession, countFailed, countPending, flushQueue, fullResync,
+  getPullStatus, hasCloudSession, isSupabaseConfigured,
+} from '../data';
+import { refreshAllStoresFromLocalDb } from '../lib/sync/storeSync';
 import { sonner } from '../lib/sonner';
 
 const AppContext = createContext<{
@@ -113,9 +117,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const forceSync = async () => {
     if (!user) return;
     try {
-      await loadData(false, true);
+      if (isSupabaseConfigured()) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new Error('Offline — refreshed from local data only');
+        }
+        if (!(await hasCloudSession())) {
+          throw new Error('Cloud sign-in required — open Settings → Cloud Sync');
+        }
+
+        // Push local bundles FIRST, then drop pull cursors and re-pull every synced table.
+        // Awaiting both guarantees this device's writes are on the server and the local mirror
+        // contains every other device's latest rows before the reload reads it.
+        const flushed = await flushQueue();
+        await fullResync();
+        const pull = getPullStatus();
+        if (!pull.lastPullOk) {
+          throw new Error(pull.lastPullError || 'Cloud resync failed');
+        }
+
+        await refreshAllStoresFromLocalDb();
+        const [pendingAfter, failedAfter] = await Promise.all([countPending(), countFailed()]);
+        if (flushed.failed > 0 || pendingAfter > 0 || failedAfter > 0) {
+          throw new Error(
+            `${pendingAfter + failedAfter || flushed.failed + flushed.permanent} change(s) still pending — check Settings → Cloud Sync`
+          );
+        }
+      } else {
+        await refreshAllStoresFromLocalDb();
+      }
     } catch (error) {
       console.error('Manual sync failed:', error);
+      await refreshAllStoresFromLocalDb().catch(() => {});
       throw error;
     }
   };

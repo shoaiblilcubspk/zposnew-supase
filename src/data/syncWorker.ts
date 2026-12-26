@@ -59,7 +59,13 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
-let inFlight = false;
+let inFlightPromise: Promise<FlushResult> | null = null;
+
+export interface FlushResult {
+  synced: number;
+  failed: number;
+  permanent: number;
+}
 
 /** A push error we could not resolve; `permanent` decides retry vs. park-as-failed. */
 class SyncError extends Error {
@@ -171,59 +177,67 @@ async function pushRow(row: SyncQueueRow): Promise<{ renumbered?: RenumberEntry[
   return { renumbered: Array.isArray(renumbered) ? renumbered : undefined };
 }
 
-/** Drain as many pending rows as possible right now. Safe to call repeatedly. */
-export async function flushQueue(): Promise<{ synced: number; failed: number; permanent: number }> {
-  if (inFlight || !isOnline()) return { synced: 0, failed: 0, permanent: 0 };
-  inFlight = true;
+/**
+ * Drain as many pending rows as possible right now. Safe to call repeatedly.
+ * Concurrent callers (background tick + manual/hard refresh) share the SAME in-flight run
+ * and await its completion, so a pull that follows a flush always sees the pushed changes.
+ */
+export function flushQueue(): Promise<FlushResult> {
+  if (inFlightPromise) return inFlightPromise;
+  if (!isOnline()) return Promise.resolve({ synced: 0, failed: 0, permanent: 0 });
+
+  inFlightPromise = runFlush().finally(() => {
+    inFlightPromise = null;
+  });
+  return inFlightPromise;
+}
+
+async function runFlush(): Promise<FlushResult> {
   let synced = 0;
   let failed = 0;
   let permanent = 0;
 
-  try {
-    // Strict RLS: without a Supabase Auth session nothing can be pushed. Keep every bundle
-    // untouched (pending) instead of burning retries — sync resumes as soon as a session exists.
-    if (!(await hasCloudSession())) return { synced: 0, failed: 0, permanent: 0 };
+  // Strict RLS: without a Supabase Auth session nothing can be pushed. Keep every bundle
+  // untouched (pending) instead of burning retries — sync resumes as soon as a session exists.
+  if (!(await hasCloudSession())) return { synced: 0, failed: 0, permanent: 0 };
 
-    // Self-heal: re-arm any bundle parked as `failed` only because of an auto-number
-    // collision (§1.7.7). The server now renumbers on the next push, so these drain with
-    // zero user action (no manual Retry/Discard). Bounded by MAX_RECOVERABLE_RETRIES.
-    await requeueRecoverable();
+  // Self-heal: re-arm any bundle parked as `failed` only because of an auto-number
+  // collision (§1.7.7). The server now renumbers on the next push, so these drain with
+  // zero user action (no manual Retry/Discard). Bounded by MAX_RECOVERABLE_RETRIES.
+  await requeueRecoverable();
 
-    const pending = await getPending();
-    for (const row of pending) {
-      // Respect per-row backoff window based on retry_count.
-      const dueAt = new Date(row.updated_at).getTime() + backoffFor(row.retry_count);
-      if (row.status === 'error' && Date.now() < dueAt) continue;
+  const pending = await getPending();
+  for (const row of pending) {
+    // Respect per-row backoff window based on retry_count.
+    const dueAt = new Date(row.updated_at).getTime() + backoffFor(row.retry_count);
+    if (row.status === 'error' && Date.now() < dueAt) continue;
 
-      try {
-        const res = await pushRow(row);
-        await markSynced(row.operation_id);
-        if (res && res.renumbered && res.renumbered.length > 0) {
-          await applyRenumbers(res.renumbered);
-        }
-        synced++;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const isRecoverableDupe = isDuplicateKeyError(msg);
-        if (err instanceof SyncError && err.permanent) {
-          // Whole bundle rolled back server-side; park it for the user, never retry blindly.
-          await markFailed(row.operation_id, msg);
-          permanent++;
-        } else if (isRecoverableDupe && row.retry_count + 1 >= MAX_RECOVERABLE_RETRIES) {
-          // A duplicate-key that the server could not auto-renumber (e.g. a genuine, non-sequence
-          // conflict) has exhausted its auto-recovery budget — park it for manual review.
-          await markFailed(row.operation_id, msg);
-          permanent++;
-        } else {
-          await markError(row.operation_id, msg);
-          failed++;
-        }
+    try {
+      const res = await pushRow(row);
+      await markSynced(row.operation_id);
+      if (res && res.renumbered && res.renumbered.length > 0) {
+        await applyRenumbers(res.renumbered);
+      }
+      synced++;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isRecoverableDupe = isDuplicateKeyError(msg);
+      if (err instanceof SyncError && err.permanent) {
+        // Whole bundle rolled back server-side; park it for the user, never retry blindly.
+        await markFailed(row.operation_id, msg);
+        permanent++;
+      } else if (isRecoverableDupe && row.retry_count + 1 >= MAX_RECOVERABLE_RETRIES) {
+        // A duplicate-key that the server could not auto-renumber (e.g. a genuine, non-sequence
+        // conflict) has exhausted its auto-recovery budget — park it for manual review.
+        await markFailed(row.operation_id, msg);
+        permanent++;
+      } else {
+        await markError(row.operation_id, msg);
+        failed++;
       }
     }
-    if (synced > 0) await pruneSynced();
-  } finally {
-    inFlight = false;
   }
+  if (synced > 0) await pruneSynced();
 
   return { synced, failed, permanent };
 }

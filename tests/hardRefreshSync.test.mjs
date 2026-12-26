@@ -1,0 +1,78 @@
+/**
+ * Hard Refresh → Full Cloud Convergence Guard (AGENTS.md §1.7.2 / §2.10 / §2.12)
+ *
+ * Verifies the header Hard Refresh no longer drops an incomplete cloud sync before reload:
+ *   1. hardRefresh awaits forceSync with a generous timeout (no 600ms cutoff) before reload.
+ *   2. forceSync pushes pending bundles, then force-pulls all tables, then hydrates stores.
+ *   3. Pull orchestrator serializes pulls so fullResync isn't skipped during a background pull
+ *      and re-hydrates Zustand stores after rows are pulled.
+ *   4. flushQueue shares an in-flight run so concurrent callers await the same push completion.
+ *   5. Header toast reflects whether cloud sync actually completed.
+ *
+ * Run: npx tsx tests/hardRefreshSync.test.mjs   (or: npm test)
+ */
+
+import fs from 'fs';
+
+let passed = 0;
+const assert = (cond, msg) => {
+  if (!cond) throw new Error(`ASSERT FAILED: ${msg}`);
+  passed++;
+  console.log(`  ok - ${msg}`);
+};
+
+const read = (p) => fs.readFileSync(p, 'utf8');
+
+const hardRefresh = read('src/lib/utils/hardRefresh.ts');
+assert(!hardRefresh.includes('setTimeout(resolve, 600)'), 'hardRefresh has no 600ms sync cutoff');
+assert(
+  hardRefresh.includes('runSyncWithTimeout') && hardRefresh.includes('await runSyncWithTimeout(forceSync)'),
+  'hardRefresh awaits cloud sync before reload'
+);
+assert(
+  hardRefresh.indexOf('await runSyncWithTimeout(forceSync)') < hardRefresh.indexOf('window.location.reload()'),
+  'cloud sync completes before reload is triggered'
+);
+
+const appCtx = read('src/context/SupabaseAppContext.tsx');
+const forceSyncBody = appCtx.slice(appCtx.indexOf('const forceSync'), appCtx.indexOf('return (', appCtx.indexOf('const forceSync')));
+assert(
+  forceSyncBody.includes('await flushQueue()') &&
+    forceSyncBody.includes('await fullResync()') &&
+    forceSyncBody.indexOf('await flushQueue()') < forceSyncBody.indexOf('await fullResync()'),
+  'forceSync pushes pending bundles then force-pulls cloud tables'
+);
+assert(
+  forceSyncBody.includes('refreshAllStoresFromLocalDb()'),
+  'forceSync re-hydrates Zustand stores from the local mirror'
+);
+
+const dataLayer = read('src/data/dataLayer.ts');
+assert(
+  dataLayer.includes('pullChain') && dataLayer.includes('enqueuePull'),
+  'pull orchestrator serializes pulls through one promise chain'
+);
+assert(
+  dataLayer.includes('refreshAllStoresFromLocalDb'),
+  'pull orchestrator re-hydrates stores when new rows arrive'
+);
+
+const syncWorker = read('src/data/syncWorker.ts');
+assert(
+  syncWorker.includes('inFlightPromise') && !syncWorker.includes('if (inFlight)'),
+  'flushQueue shares in-flight promise instead of returning early'
+);
+
+const headerActions = read('src/components/layout/HeaderActions.tsx');
+assert(
+  headerActions.includes("flag === 'ok'") && headerActions.includes('sonner.warning'),
+  'hard refresh toast reports cloud sync success vs local-only refresh truthfully'
+);
+
+const storeSync = read('src/lib/sync/storeSync.ts');
+assert(
+  storeSync.includes('purchaseRecordsService') && storeSync.includes('setPurchaseRecords'),
+  'store re-hydration includes purchase records'
+);
+
+console.log(`\nAll ${passed} assertions passed.`);

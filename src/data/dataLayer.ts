@@ -10,6 +10,11 @@
  * Pull runs on an interval + on reconnect + on window focus/visibility so a second device
  * converges quickly; push is event-driven via the queue worker. Pull status (last success +
  * in-flight) is tracked so the UI can show the TRUTH (not just the push queue).
+ *
+ * All pulls are serialized through one promise chain: a manual "Force full re-sync" or a
+ * hard-refresh pull is never dropped just because a background incremental pull was running.
+ * After a pull that changed local rows, in-memory Zustand stores are re-hydrated so other
+ * devices' changes appear without a manual reload (AGENTS.md §2.10).
  */
 
 import { initLocalDb } from './localDb';
@@ -20,7 +25,8 @@ const PULL_INTERVAL_MS = 15_000;
 
 let pullTimer: ReturnType<typeof setInterval> | null = null;
 let started = false;
-let isPulling = false;
+let pullQueueDepth = 0;
+let pullChain: Promise<unknown> = Promise.resolve();
 let lastPullAt: number | null = null;
 let lastPullOk = true;
 let lastPullError: string | null = null;
@@ -38,23 +44,64 @@ export interface PullStatus {
 }
 
 export function getPullStatus(): PullStatus {
-  return { isPulling, lastPullAt, lastPullOk, lastPullError };
+  return {
+    isPulling: pullQueueDepth > 0,
+    lastPullAt,
+    lastPullOk,
+    lastPullError,
+  };
 }
 
-/** Run a pull, tracking status. Concurrency-guarded so overlapping triggers don't stack. */
-async function runPull(fn: () => Promise<Record<string, number>> = pullAll): Promise<void> {
-  if (isPulling) return;
-  isPulling = true;
+/** Execute one pull, line up the status flags, and hydrate stores when rows changed. */
+async function executePull(
+  fn: () => Promise<Record<string, number>>
+): Promise<Record<string, number>> {
   try {
-    await fn();
+    const result = await fn();
     lastPullAt = Date.now();
     lastPullOk = true;
     lastPullError = null;
+    const pulledRows = Object.values(result ?? {}).reduce(
+      (sum, n) => sum + (Number(n) || 0),
+      0
+    );
+    if (pulledRows > 0) {
+      try {
+        const { refreshAllStoresFromLocalDb } = await import('../lib/sync/storeSync');
+        await refreshAllStoresFromLocalDb();
+      } catch (err) {
+        console.warn('[dataLayer] store re-hydration after pull failed:', err);
+      }
+    }
+    return result;
   } catch (err) {
     lastPullOk = false;
     lastPullError = err instanceof Error ? err.message : String(err);
-  } finally {
-    isPulling = false;
+    throw err;
+  }
+}
+
+/** Queue a pull behind any in-flight pull. Rejects on failure (internal callers handle it). */
+function enqueuePull(
+  fn: () => Promise<Record<string, number>> = pullAll
+): Promise<Record<string, number>> {
+  pullQueueDepth++;
+  const task = pullChain.then(() => executePull(fn)).finally(() => {
+    pullQueueDepth--;
+  });
+  // Keep the chain alive even if this pull rejects so later pulls still run.
+  pullChain = task.catch(() => undefined);
+  return task;
+}
+
+/** Run a pull, serialized and status-tracked; failures are reflected in getPullStatus(). */
+async function runPull(
+  fn: () => Promise<Record<string, number>> = pullAll
+): Promise<void> {
+  try {
+    await enqueuePull(fn);
+  } catch {
+    // Status flags already updated by executePull; background callers stay quiet.
   }
 }
 
@@ -80,18 +127,15 @@ export async function initDataLayer(): Promise<InitResult> {
     try {
       const INITIAL_PULL_TIMEOUT_MS = 3500;
       pulled = await Promise.race([
-        pullAll(),
+        enqueuePull(pullAll),
         new Promise<Record<string, number>>((_, reject) =>
           setTimeout(() => reject(new Error('initial pull timed out')), INITIAL_PULL_TIMEOUT_MS)
         ),
       ]);
-      lastPullAt = Date.now();
-      lastPullOk = true;
-      lastPullError = null;
     } catch (e) {
       lastPullOk = false;
       lastPullError = (e as Error).message;
-      console.warn('[dataLayer] bootstrap pull incomplete (offline/slow):', (e as Error).message);
+      console.warn('[dataLayer] bootstrap pull incomplete (offline/slow):', lastPullError);
     }
   } else {
     // RETURNING device: the local mirror already has data, so boot must NOT wait on the cloud

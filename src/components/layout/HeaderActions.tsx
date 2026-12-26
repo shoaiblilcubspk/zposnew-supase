@@ -35,9 +35,13 @@ export function HeaderActions({
 
   useEffect(() => {
     try {
-      if (sessionStorage.getItem('pos_hard_refresh_toast') === '1') {
-        sessionStorage.removeItem('pos_hard_refresh_toast');
-        sonner.success('System refreshed & synchronized');
+      const flag = sessionStorage.getItem('pos_hard_refresh_toast');
+      if (!flag) return;
+      sessionStorage.removeItem('pos_hard_refresh_toast');
+      if (flag === 'ok' || flag === '1') {
+        sonner.success('System refreshed & synchronized with cloud');
+      } else {
+        sonner.warning('Refreshed locally — cloud sync incomplete (check Cloud Sync / sign-in)');
       }
     } catch {
       // ignore

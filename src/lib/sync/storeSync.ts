@@ -13,6 +13,7 @@ import { settingsService } from '../services/settingsService';
 import { salesService } from '../services/salesService';
 import { expensesService } from '../services/expensesService';
 import { bundlesService } from '../services/bundlesService';
+import { purchaseRecordsService } from '../services/purchaseRecordsService';
 import { salesmenService } from '../services/usersService';
 
 import { useProductsStore } from '../../stores/productsStore';
@@ -41,6 +42,7 @@ export async function refreshAllStoresFromLocalDb(): Promise<void> {
       expenses,
       standalonePayments,
       bundles,
+      purchaseRecords,
     ] = await Promise.all([
       productsService.getAll().catch(() => []),
       customersService.getAll().catch(() => []),
@@ -56,12 +58,14 @@ export async function refreshAllStoresFromLocalDb(): Promise<void> {
       // Customer credit repayments (sale_id IS NULL) — needed for Financial report
       getAllStandalonePayments().catch(() => []),
       bundlesService.getAll().catch(() => []),
+      purchaseRecordsService.getAll().catch(() => []),
     ]);
 
     useProductsStore.getState().setProducts(products);
     useCustomersStore.getState().setCustomers(customers);
     useInventoryStore.getState().setSuppliers(suppliers);
     useInventoryStore.getState().setCategories(categories);
+    useInventoryStore.getState().setPurchaseRecords(purchaseRecords);
     useSettingsStore.getState().setPaymentModes(paymentModes);
     useUsersStore.getState().setUsers(users);
     useUsersStore.getState().setSalesmen(salesmen);

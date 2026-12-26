@@ -27,6 +27,7 @@ import {
   purchaseRecordsService,
 } from '../lib/services';
 import { useAuth } from './AuthContext';
+import { flushQueue, pullNow, hasCloudSession, isSupabaseConfigured } from '../data';
 
 export function useAppLoadData(
   initialized: boolean,
@@ -76,10 +77,21 @@ export function useAppLoadData(
     }
   };
 
-  const loadData = async (silent = false, _skipCache = false) => {
+  const loadData = async (silent = false, forceCloudSync = false) => {
     if (!silent) sonner.loading('Loading POS Data...', { id: 'load-data' } as any);
 
     try {
+      // Reconnect / manual cloud refresh: push pending local bundles, then pull cloud deltas
+      // into the local mirror BEFORE reading it so stores hydrate with the latest data.
+      if (forceCloudSync && isSupabaseConfigured() && (await hasCloudSession())) {
+        try {
+          await flushQueue();
+          await pullNow();
+        } catch (err) {
+          console.warn('[loadData] cloud refresh skipped:', err);
+        }
+      }
+
       // 1. Authoritative local SQLite queries (< 20ms)
       const [
         products,
