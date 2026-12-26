@@ -417,6 +417,11 @@ always:
   sync` → `Syncing with cloud…`.
 * **Toast truth:** After reload the shared toast reports `System refreshed & synchronized
   with cloud` or `Refreshed locally — cloud sync incomplete (check Cloud Sync / sign-in)`.
+* **Offline safety (NEVER crash):** The precache Service Worker + CacheStorage are NEVER
+  cleared/unregistered by Hard Refresh — they ARE the offline shell. When offline, Hard Refresh
+  never calls `location.reload()`; it refreshes stores from local SQLite, flushes, shows
+  `Offline — refreshed from local data`, and keeps the POS running. No browser
+  `ERR_INTERNET_DISCONNECTED` page is ever allowed to replace the app.
 * **Desktop parity:** The header refresh button remains the desktop pointer equivalent and
   invokes the exact same `executeHardRefresh(forceSync)` pipeline.
 

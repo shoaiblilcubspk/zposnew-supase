@@ -32,6 +32,9 @@ export function initPwaAutoReload(): void {
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloading || !hadControllerAtLoad) return;
+    // If we are offline, the currently loaded app is the authoritative offline shell — never
+    // trigger a reload that could land on the browser's ERR_INTERNET_DISCONNECTED page.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     reloading = true;
     window.location.reload();
   });

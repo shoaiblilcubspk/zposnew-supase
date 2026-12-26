@@ -49,6 +49,42 @@ assert(
   dataLayerFlushCheck(),
   'pull orchestrator flushes local mirror after rows are pulled'
 );
+assert(
+  !hardRefresh.includes('caches.delete') && !hardRefresh.includes('.unregister()'),
+  'hardRefresh NEVER wipes CacheStorage or unregisters the offline PWA service worker'
+);
+assert(
+  hardRefresh.includes('isOffline()') && hardRefresh.includes('navigator.onLine === false'),
+  'hardRefresh detects offline state explicitly'
+);
+assert(
+  hardRefresh.includes("if (isOffline())") &&
+    hardRefresh.indexOf("if (isOffline())") < hardRefresh.indexOf('window.location.reload()'),
+  'offline hard refresh returns before reload (never lands on browser ERR_INTERNET_DISCONNECTED page)'
+);
+assert(
+  hardRefresh.includes('requestServiceWorkerUpdate') && hardRefresh.includes('reg.update()'),
+  'online hard refresh asks the existing SW for a newer deployment without clearing its cache'
+);
+const chunkReloadSrc = read('src/lib/pwa/chunkReload.ts');
+assert(
+  chunkReloadSrc.includes("navigator.onLine === false") &&
+    chunkReloadSrc.indexOf('navigator.onLine === false') < chunkReloadSrc.indexOf('window.location.reload()'),
+  'stale-chunk reload never navigates while offline'
+);
+const autoReloadSrc = read('src/lib/pwa/autoReload.ts');
+assert(
+  autoReloadSrc.includes("navigator.onLine === false") &&
+    autoReloadSrc.indexOf('navigator.onLine === false') < autoReloadSrc.indexOf('window.location.reload()'),
+  'service-worker controllerchange reload is skipped while offline'
+);
+const viteConfig = read('vite.config.ts');
+assert(
+  viteConfig.includes("globPatterns: ['**/*.{js,css,html,wasm}']") &&
+    viteConfig.includes("navigateFallback: '/index.html'") &&
+    viteConfig.includes("cleanupOutdatedCaches: true"),
+  'PWA precaches the full app shell (js/css/html/wasm) with offline navigation fallback'
+);
 
 const appCtx = read('src/context/SupabaseAppContext.tsx');
 const forceSyncBody = appCtx.slice(appCtx.indexOf('const forceSync'), appCtx.indexOf('return (', appCtx.indexOf('const forceSync')));

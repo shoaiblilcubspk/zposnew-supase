@@ -32,6 +32,10 @@ export function isChunkLoadError(err: unknown): boolean {
  */
 export function tryChunkReload(): boolean {
   if (typeof window === 'undefined') return false;
+  // Never reload/navigate while offline: if a chunk request failed because the network is
+  // down, calling location.reload() can surface the browser's offline error page
+  // (ERR_INTERNET_DISCONNECTED). Let the error boundary render instead; POS stays usable.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   let last = 0;
   try {
     last = Number(window.sessionStorage.getItem(RELOAD_TS_KEY) || 0);
