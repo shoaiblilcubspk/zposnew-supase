@@ -91,4 +91,34 @@ assert(
   'store re-hydration includes purchase records'
 );
 
+// Global pull-to-refresh (every page) + automatic cloud-session restore before sync
+const appContent = read('src/app/AppContent.tsx');
+assert(
+  appContent.includes('PullToRefresh') && appContent.includes('executeHardRefresh(forceSync)'),
+  'AppContent mounts the shared PullToRefresh wired to executeHardRefresh(forceSync)'
+);
+assert(
+  appContent.includes('<PullToRefresh') && appContent.indexOf('<PullToRefresh') < appContent.indexOf('<AppRoutes'),
+  'PullToRefresh wraps AppRoutes so every page inherits pull-down hard refresh'
+);
+const pullToRefresh = read('src/shared/ui/PullToRefresh.tsx');
+assert(
+  pullToRefresh.includes('Pull down to refresh') && pullToRefresh.includes('Release to refresh & sync') && pullToRefresh.includes('Syncing with cloud'),
+  'PullToRefresh exposes the standard neutral refresh states'
+);
+const uiRules = read('docs/UI_RULES.md');
+assert(
+  uiRules.includes('PullToRefresh.tsx') && uiRules.includes('EVERY PAGE, ALWAYS'),
+  'UI_RULES documents the global pull-to-refresh mandate'
+);
+assert(
+  forceSyncBody.includes('ensureCloudSession()'),
+  'forceSync auto-restores the cloud session before push/pull'
+);
+const cloudAuthSrc = read('src/data/cloudAuth.ts');
+assert(
+  cloudAuthSrc.includes('ensureCloudSession') && cloudAuthSrc.includes('signInCloudFromLocalHash'),
+  'cloudAuth exposes transparent cloud-session restore from the local staff hash'
+);
+
 console.log(`\nAll ${passed} assertions passed.`);

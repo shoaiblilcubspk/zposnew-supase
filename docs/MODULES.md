@@ -25,6 +25,7 @@ Import from barrel: `import { Button, Badge, Select } from '../../shared/ui';`
 | `EmptyState` | `icon`, `title`, `subtext`, `action`, `compact` | Bespoke empty states |
 | `BottomSheet` | `open`, `onClose`, `title`, `subtitle`, `maxWidth`, `footer`, `snapPoints` | Mobile-native sheets (slides up mobile / centered desktop) |
 | `Select` | `value`, `onChange`, `className`, `fullWidth`, `disabled` + all native `select` attrs | ALL native `<select>` elements |
+| `PullToRefresh` | `onRefresh`, `children`, `disabled`, `threshold`, `maxPull`, `className`, `style` | Global pull-down-to-hard-refresh wrapper (mounted once in `AppContent` around the main scroll container; every page inherits it) |
 
 **Rules:**
 - Presentation + interaction only — NO Supabase/Dexie calls, NO business logic inside `src/shared/ui/*`.

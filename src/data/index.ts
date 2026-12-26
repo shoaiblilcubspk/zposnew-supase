@@ -5,7 +5,8 @@
 
 export { getSupabase, isSupabaseConfigured, resetSupabaseForTesting, setSupabaseForTesting } from './supabaseClient';
 export {
-  signInCloud, hasCloudSession, clearCloudSession, getCloudSessionInfo,
+  signInCloud, signInCloudFromLocalHash, ensureCloudSession, hasCloudSession,
+  clearCloudSession, getCloudSessionInfo,
 } from './cloudAuth';
 export type { CloudSignInResult, CloudSignInFailureReason } from './cloudAuth';
 export {

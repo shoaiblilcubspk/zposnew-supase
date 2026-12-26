@@ -73,7 +73,9 @@ then run `node scripts/supabase-migrate.mjs` to apply the auth hardening config 
   `staff-auth` Edge Function with the same credentials; the function verifies the synced cloud
   hash server-side, provisions/matches a deterministic `staff-<staff_id>@staff.zpos.local`
   Auth user with a server-only derived password, and returns session tokens that the client
-  stores via `supabase.auth.setSession`. Public signups are disabled.
+  stores via `supabase.auth.setSession`. Public signups are disabled. Already-logged-in devices
+  restore their cloud session automatically using the synced `staff_users.password_hash` proof
+  (`{ staff_id, password_hash }` verified timing-safe server-side) via `ensureCloudSession()`.
 - **Business tables**: RLS enabled, `SELECT` policy + `SELECT` grant for `authenticated` only
   (pull path). All writes flow through the single `SECURITY DEFINER`
   `public.apply_bundle(text, text, jsonb)` RPC (`search_path = public, pg_temp`), executable
@@ -87,3 +89,5 @@ then run `node scripts/supabase-migrate.mjs` to apply the auth hardening config 
   are never derived from public identifiers.
 - Queued local bundles stay `pending` while unauthenticated/offline and drain once the project
   has an authenticated session; auth/RLS errors are retryable, never marked permanently failed.
+- `apply_bundle` (0032) recomputes `products.stock` from `inventory_ledger` for every product
+  touched by a ledger row in the bundle, so concurrent offline devices never drift stock.

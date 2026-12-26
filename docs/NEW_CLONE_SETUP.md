@@ -158,15 +158,19 @@ is persisted and auto-refreshed for cloud push/pull/storage.
 4. Add staff, categories, suppliers, products, customers as normal. Every write flows through
    the bundle/sync system automatically.
 5. If an existing device was already logged in before upgrading to strict Auth/RLS, its local
-   session has no cloud JWT yet: open **Settings → Cloud Sync** and use the inline
-   **Cloud sign-in required** password prompt once (or log out and log in again). Local POS and
-   the queue keep working until then; queued bundles stay `pending` and drain after sign-in.
+   session restores the cloud session automatically on the next boot / header hard refresh /
+   pull-to-refresh via `ensureCloudSession()` (the `staff-auth` function verifies the device's
+   synced `staff_users.password_hash` timing-safe against the active cloud row — no password
+   prompt). Queued `pending` bundles drain on the next sync. Only if the device's local password
+   hash no longer matches the cloud row (e.g. password changed elsewhere) does it need one
+   manual sign-in from **Settings → Cloud Sync**.
 
 ---
 
 ## 8. Verification checklist (prove the clone works)
 - [ ] `node scripts/supabase-migrate.mjs --status` → all migrations `[x]`.
-- [ ] Migrations applied count includes `0031_supabase_auth_strict_rls.sql`.
+- [ ] Migrations applied count includes `0031_supabase_auth_strict_rls.sql` and
+      `0032_server_authoritative_stock_recompute.sql`.
 - [ ] App boots; login `admin/admin` works (fresh device triggers `staff-auth` + pull).
 - [ ] Create a product (with an image) → it appears; image loads (resolves from the bucket).
 - [ ] Make a sale → stock drops, payment recorded, appears in Sales.
@@ -208,6 +212,9 @@ is persisted and auto-refreshed for cloud push/pull/storage.
   `staff-<staff_id>@staff.zpos.local` Auth user with a server-only derived password
   (`HMAC-SHA256(SUPABASE_SERVICE_ROLE_KEY, ...)`), and returns session tokens. Public signups
   are disabled (`disable_signup: true`). No service-role key ever reaches the client.
+  Already-authenticated devices restore the cloud session without a password prompt by proving
+  possession of their synced `staff_users.password_hash` (`staff-auth` `{ staff_id, password_hash }`,
+  timing-safe compare against the active cloud row).
 - **RLS + write path**: business tables allow `authenticated` `SELECT` only (pull path); all
   client writes go through the `SECURITY DEFINER` `apply_bundle` RPC (pinned search_path,
   executed only by `authenticated`/`service_role`); direct table INSERT/UPDATE/DELETE is

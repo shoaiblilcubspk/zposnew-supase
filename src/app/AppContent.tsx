@@ -2,11 +2,13 @@ import { useSettingsStore, useUsersStore } from '../stores';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/SupabaseAppContext';
 import { useTouchKeyboard } from '../providers/TouchKeyboardProvider';
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, Suspense, useCallback } from 'react';
 import { PinLoginPage } from '../components/auth/PinLoginPage';
 import { FastLockModal } from '../components/auth/FastLockModal';
 import { Header } from '../components/layout/Header';
 import { SkeletonLoader } from '../shared/ui/SkeletonLoader';
+import { PullToRefresh } from '../shared/ui/PullToRefresh';
+import { executeHardRefresh } from '../lib/utils/hardRefresh';
 import { Toaster } from 'sonner';
 import { DialogProvider } from '../shared/ui/DialogProvider';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
@@ -21,8 +23,9 @@ export function AppContent() {
   const appCurrentUser = useUsersStore(s => s.currentUser);
 
   const { user, loading } = useAuth();
-  useApp();
+  const { forceSync } = useApp();
   useTouchKeyboard();
+  const handlePullRefresh = useCallback(() => executeHardRefresh(forceSync), [forceSync]);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isTerminalLocked, setIsTerminalLocked] = useState(() => {
     return localStorage.getItem('pos_terminal_locked') === 'true';
@@ -101,7 +104,11 @@ export function AppContent() {
             onHideMobileMenu={() => setIsMobileMenuOpen(false)}
             onLockTerminal={handleLockTerminal}
           />
-          <main className="flex-1 min-h-0 relative overflow-y-auto overflow-x-hidden bg-gray-50 dark:bg-app pb-[calc(env(safe-area-inset-bottom,0px)+96px)] md:pb-0" style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}>
+          <PullToRefresh
+            onRefresh={handlePullRefresh}
+            className="flex-1 min-h-0 relative overflow-y-auto overflow-x-hidden bg-gray-50 dark:bg-app pb-[calc(env(safe-area-inset-bottom,0px)+96px)] md:pb-0"
+            style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}
+          >
               <ErrorBoundary>
               <Suspense fallback={<LoadingView />}>
                 <AppRoutes />
@@ -135,7 +142,7 @@ export function AppContent() {
                 </div>
               </div>
             )}
-          </main>
+          </PullToRefresh>
           <MobileBottomNav onShowMenu={() => setIsMobileMenuOpen(true)} />
         </>
       )}

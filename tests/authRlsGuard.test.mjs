@@ -16,7 +16,7 @@ import fs from 'fs';
 import Database from 'better-sqlite3';
 import { setLocalDbForTesting } from '../src/data/localDb.ts';
 import { setSupabaseForTesting, resetSupabaseForTesting } from '../src/data/supabaseClient.ts';
-import { hasCloudSession, signInCloud } from '../src/data/cloudAuth.ts';
+import { hasCloudSession, signInCloud, ensureCloudSession } from '../src/data/cloudAuth.ts';
 import { enqueue } from '../src/data/syncQueue.ts';
 import { flushQueue } from '../src/data/syncWorker.ts';
 
@@ -172,12 +172,70 @@ async function main() {
   assert(goodAuth.ok === true && storedSession?.access_token === 'access-1', 'staff-auth success stores cloud session');
   assert((await hasCloudSession()) === true, 'stored cloud session passes hasCloudSession()');
 
-  // 5. Migration 0031, staff-auth Edge Function, and clone scripts exist & enforce authenticated RLS
+  // 4c. Auto cloud-session restore from synced local staff hash (no plaintext / no prompt)
+  const db3 = freshDb();
+  db3.exec(`
+    CREATE TABLE staff_users (
+      id TEXT PRIMARY KEY,
+      password_hash TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+  `);
+  db3.prepare(`INSERT INTO staff_users (id, password_hash, is_active) VALUES (?, ?, 1)`)
+    .run('staff-u1', 'salt123:hash456:fallback789');
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (k === 'pos_active_user_id' ? 'staff-u1' : null),
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  let invokedName = null;
+  let invokedBody = null;
+  let restoredSession3 = null;
+  setSupabaseForTesting({
+    functions: {
+      invoke: async (name, opts) => {
+        invokedName = name;
+        invokedBody = opts?.body ?? null;
+        return { data: { access_token: 'restored-access', refresh_token: 'restored-refresh' }, error: null };
+      },
+    },
+    auth: {
+      getSession: async () => ({ data: { session: restoredSession3 }, error: null }),
+      setSession: async ({ access_token, refresh_token }) => {
+        restoredSession3 = { access_token, refresh_token };
+        return { data: { session: restoredSession3 }, error: null };
+      },
+    },
+  });
+  const ensured = await ensureCloudSession();
+  assert(ensured === true && restoredSession3?.access_token === 'restored-access', 'ensureCloudSession restores cloud session from local staff hash');
+  assert(invokedName === 'staff-auth', 'auto restore calls the staff-auth Edge Function');
+  assert(invokedBody?.staff_id === 'staff-u1' && invokedBody?.password_hash === 'salt123:hash456:fallback789' && !('password' in invokedBody), 'auto restore sends staff_id + synced password_hash, never plaintext');
+  if (previousStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = previousStorage;
+
+  // 5. Migration 0031/0032, staff-auth Edge Function, and clone scripts exist & enforce authenticated RLS
   const m0031 = fs.readFileSync('supabase/migrations/0031_supabase_auth_strict_rls.sql', 'utf8');
   assert(m0031.includes('security definer'), '0031 sets apply_bundle to SECURITY DEFINER');
   assert(m0031.includes('revoke all on all tables in schema public from anon'), '0031 revokes public table grants from anon');
   assert(!m0031.includes('for all to anon'), '0031 has no anon table policies');
   assert(fs.existsSync('supabase/functions/staff-auth/index.ts'), 'staff-auth Edge Function exists');
+  const staffAuthFn = fs.readFileSync('supabase/functions/staff-auth/index.ts', 'utf8');
+  assert(
+    staffAuthFn.includes('usingHashProof') && staffAuthFn.includes('timingSafeEqual(String(row.password_hash), passwordHashParam)'),
+    'staff-auth verifies the synced password_hash proof timing-safe against the active cloud row'
+  );
+  const m0032 = fs.readFileSync('supabase/migrations/0032_server_authoritative_stock_recompute.sql', 'utf8');
+  assert(
+    m0032.includes('sum(l.quantity)') && m0032.includes('update public.products') && m0032.includes('inventory_ledger'),
+    '0032 recomputes products.stock from inventory_ledger inside apply_bundle'
+  );
+  assert(
+    m0032.includes('security definer') && m0032.includes('set search_path = public, pg_temp'),
+    '0032 keeps SECURITY DEFINER + pinned search_path'
+  );
+  const masterSql = fs.readFileSync('supabase/MASTER_SCHEMA.sql', 'utf8');
+  assert(masterSql.includes('SOURCE: supabase/migrations/0032_server_authoritative_stock_recompute.sql'), 'MASTER_SCHEMA includes 0032');
   const migScript = fs.readFileSync('scripts/supabase-migrate.mjs', 'utf8');
   assert(migScript.includes('deployStaffAuthFunction') && migScript.includes('disable_signup'), 'supabase-migrate automates auth hardening + staff-auth deploy');
 

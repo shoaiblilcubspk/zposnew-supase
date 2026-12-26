@@ -212,6 +212,21 @@
   - `staff-auth` Edge Function (`supabase/functions/staff-auth/index.ts`) verifies `staff_users`
     PBKDF2 hashes server-side and mints a Supabase Auth session (`setSession` on client),
     deployed automatically by `scripts/supabase-migrate.mjs` alongside `disable_signup: true`.
+  - `staff-auth` also accepts `{ staff_id, password_hash }` (synced-hash proof, compared
+    timing-safe against the active cloud row) so an already-logged-in device restores its cloud
+    session automatically via `ensureCloudSession()` on boot / pull / flush / hard refresh —
+    no password prompt, while local offline login stays unchanged.
+
+### Server-authoritative stock cache & auto cloud-session restore (0032)
+- **`apply_bundle` stock recompute (0032)**: for every product that received an
+  `inventory_ledger` row inside the bundle, the RPC recomputes
+  `products.stock = COALESCE(SUM(inventory_ledger.quantity), 0)` in the same transaction.
+  Concurrent offline devices that each cached their own stock value converge to the ledger
+  truth; the `updated_at` trigger bumps server time so every device pulls the corrected cache
+  (Rule 7: ledger is the source of truth, cache never drifts across devices).
+- **Auto session restore client (`src/data/cloudAuth.ts`, `ensureCloudSession`)**: already
+  authenticated local sessions restore the Supabase Auth session from the local staff row hash
+  before push/pull/hard refresh, so existing devices recover cloud sync without re-login.
   - Local offline staff login (`staff_users.password_hash` PBKDF2) remains 100% functional
     without internet; queued local bundles wait cleanly when unauthenticated/offline and drain
     once a session is established.

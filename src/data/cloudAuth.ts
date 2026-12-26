@@ -12,6 +12,7 @@
  */
 
 import { getSupabase, isSupabaseConfigured } from './supabaseClient';
+import { localQueryOne } from './localDb';
 
 export type CloudSignInFailureReason =
   | 'not_configured'
@@ -62,15 +63,8 @@ async function parseFunctionError(error: any): Promise<{ status: number; message
   return { status, message };
 }
 
-/**
- * Acquire (or refresh) the Supabase Auth session from staff credentials.
- * Safe to call after local login and as the fresh-device bootstrap path.
- */
-export async function signInCloud(username: string, password: string): Promise<CloudSignInResult> {
-  const cleanUsername = (username ?? '').trim();
-  if (!cleanUsername || !password) {
-    return { ok: false, reason: 'invalid_credentials', message: 'Invalid credentials.' };
-  }
+/** Shared staff-auth invocation + Supabase session storage. */
+async function invokeStaffAuth(payload: Record<string, unknown>): Promise<CloudSignInResult> {
   if (!isSupabaseConfigured()) {
     return { ok: false, reason: 'not_configured', message: 'Supabase is not configured.' };
   }
@@ -84,9 +78,7 @@ export async function signInCloud(username: string, password: string): Promise<C
   }
 
   try {
-    const { data, error } = await supabase.functions.invoke('staff-auth', {
-      body: { username: cleanUsername, password },
-    });
+    const { data, error } = await supabase.functions.invoke('staff-auth', { body: payload });
     if (error) {
       const { status, message } = await parseFunctionError(error);
       if (status === 401) {
@@ -122,6 +114,75 @@ export async function signInCloud(username: string, password: string): Promise<C
     const message = err instanceof Error ? err.message : 'Cloud sign-in unavailable.';
     return { ok: false, reason: 'unavailable', message };
   }
+}
+
+/**
+ * Acquire (or refresh) the Supabase Auth session from staff credentials.
+ * Safe to call after local login and as the fresh-device bootstrap path.
+ */
+export async function signInCloud(username: string, password: string): Promise<CloudSignInResult> {
+  const cleanUsername = (username ?? '').trim();
+  if (!cleanUsername || !password) {
+    return { ok: false, reason: 'invalid_credentials', message: 'Invalid credentials.' };
+  }
+  return invokeStaffAuth({ username: cleanUsername, password });
+}
+
+/**
+ * Zero-friction session restore for an ALREADY logged-in device: the device's local mirror
+ * holds the synced `staff_users.password_hash`; the server verifies it constant-time against
+ * the active cloud row and mints the authenticated session. No plaintext password needed.
+ */
+export async function signInCloudFromLocalHash(): Promise<CloudSignInResult> {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { ok: false, reason: 'unavailable', message: 'No local session.' };
+    }
+    const userId = localStorage.getItem('pos_active_user_id');
+    if (!userId) return { ok: false, reason: 'unavailable', message: 'No active local user.' };
+    const row = await localQueryOne<{ id: string; password_hash: string }>(
+      `SELECT id, password_hash FROM staff_users WHERE id = ? AND is_active = 1;`,
+      [userId]
+    );
+    if (!row?.id || !row?.password_hash) {
+      return { ok: false, reason: 'unavailable', message: 'Local staff row not found.' };
+    }
+    return await invokeStaffAuth({ staff_id: row.id, password_hash: row.password_hash });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Cloud session restore failed.';
+    return { ok: false, reason: 'unavailable', message };
+  }
+}
+
+let ensureInFlight: Promise<boolean> | null = null;
+let lastEnsureAt = 0;
+const ENSURE_COOLDOWN_MS = 10_000;
+
+/**
+ * Ensure the device has a cloud session, transparently restoring it from the local staff row
+ * when missing (boot of an already-logged-in device, header pull-to-refresh / hard refresh,
+ * background sync after reconnect). Single-flight + short cooldown avoid hammering the edge
+ * function. Never blocks offline POS: returns false quickly when offline/unconfigured.
+ */
+export async function ensureCloudSession(): Promise<boolean> {
+  if (await hasCloudSession()) return true;
+  if (ensureInFlight) return ensureInFlight;
+  if (Date.now() - lastEnsureAt < ENSURE_COOLDOWN_MS) return false;
+  // Never consume the cooldown when no attempt can be made (offline / unconfigured / logged out).
+  if (!isSupabaseConfigured() || !isOnline()) return false;
+  if (typeof localStorage === 'undefined' || !localStorage.getItem('pos_active_user_id')) return false;
+  lastEnsureAt = Date.now();
+  ensureInFlight = (async () => {
+    try {
+      const res = await signInCloudFromLocalHash();
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      ensureInFlight = null;
+    }
+  })();
+  return ensureInFlight;
 }
 
 /**

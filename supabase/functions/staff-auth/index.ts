@@ -156,16 +156,26 @@ Deno.serve(async (req: Request) => {
 
   let username = '';
   let password = '';
+  let staffIdParam = '';
+  let passwordHashParam = '';
   try {
     const body = await req.json();
     username = typeof body?.username === 'string' ? body.username.trim() : '';
     password = typeof body?.password === 'string' ? body.password : '';
+    // Auto-restore path: an ALREADY logged-in device (local session restored from SQLite)
+    // proves possession of its synced `staff_users.password_hash` instead of the plaintext.
+    // The server compares it constant-time against the active cloud row.
+    staffIdParam = typeof body?.staff_id === 'string' ? body.staff_id.trim() : '';
+    passwordHashParam = typeof body?.password_hash === 'string' ? body.password_hash : '';
   } catch {
     return json({ error: 'Invalid request body' }, 400);
   }
-  if (!username || !password) return json({ error: 'Invalid credentials' }, 401);
+  const usingHashProof = Boolean(staffIdParam && passwordHashParam);
+  if (!usingHashProof && (!username || !password)) return json({ error: 'Invalid credentials' }, 401);
 
-  const throttleKey = `${req.headers.get('x-forwarded-for') ?? 'local'}|${username.toLowerCase()}`;
+  const throttleKey = `${req.headers.get('x-forwarded-for') ?? 'local'}|${
+    usingHashProof ? `staff:${staffIdParam.toLowerCase()}` : username.toLowerCase()
+  }`;
   if (isLocked(throttleKey)) {
     return json({ error: 'Too many attempts. Please wait 30s.' }, 429, { 'Retry-After': '30' });
   }
@@ -176,29 +186,47 @@ Deno.serve(async (req: Request) => {
   };
 
   try {
-    // 1. Resolve active staff candidates (same matching rules as localAuthService.loginWithPin).
-    const clean = username.toLowerCase();
-    const staffRes = await fetch(
-      `${supabaseUrl}/rest/v1/staff_users?select=id,username,full_name,email,password_hash&is_active=eq.1`,
-      { headers: serviceHeaders }
-    );
-    if (!staffRes.ok) throw new Error(`staff lookup failed (${staffRes.status})`);
-    const staffRows = (await staffRes.json()) as StaffRow[];
-    const candidates = staffRows.filter((row) => {
-      const u = (row.username ?? '').trim().toLowerCase();
-      const f = (row.full_name ?? '').trim().toLowerCase();
-      const e = (row.email ?? '').trim().toLowerCase();
-      return u === clean || f === clean || (e && e === clean);
-    });
-
-    // 2. Verify password against the current cloud PBKDF2 hash (online-accurate).
+    // 1-2. Resolve the active staff row and verify the credential (server-side).
     let matched: StaffRow | null = null;
-    for (const row of candidates) {
-      if (await verifyStaffPassword(password, row.password_hash)) {
+
+    if (usingHashProof) {
+      // Synced-hash proof: the staff row must exist, be active, and its CURRENT cloud
+      // password_hash must exactly match the hash held by the already-authenticated device.
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/staff_users?select=id,username,full_name,email,password_hash&id=eq.${encodeURIComponent(staffIdParam)}&is_active=eq.1`,
+        { headers: serviceHeaders }
+      );
+      if (!res.ok) throw new Error(`staff lookup failed (${res.status})`);
+      const rows = (await res.json()) as StaffRow[];
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (row?.password_hash && timingSafeEqual(String(row.password_hash), passwordHashParam)) {
         matched = row;
-        break;
+      }
+    } else {
+      // Resolve active staff candidates (same matching rules as localAuthService.loginWithPin).
+      const clean = username.toLowerCase();
+      const staffRes = await fetch(
+        `${supabaseUrl}/rest/v1/staff_users?select=id,username,full_name,email,password_hash&is_active=eq.1`,
+        { headers: serviceHeaders }
+      );
+      if (!staffRes.ok) throw new Error(`staff lookup failed (${staffRes.status})`);
+      const staffRows = (await staffRes.json()) as StaffRow[];
+      const candidates = staffRows.filter((row) => {
+        const u = (row.username ?? '').trim().toLowerCase();
+        const f = (row.full_name ?? '').trim().toLowerCase();
+        const e = (row.email ?? '').trim().toLowerCase();
+        return u === clean || f === clean || (e && e === clean);
+      });
+
+      // Verify password against the current cloud PBKDF2 hash (online-accurate).
+      for (const row of candidates) {
+        if (await verifyStaffPassword(password, row.password_hash)) {
+          matched = row;
+          break;
+        }
       }
     }
+
     if (!matched) {
       recordFailure(throttleKey);
       await delay(350);

@@ -27,7 +27,7 @@ import {
   purchaseRecordsService,
 } from '../lib/services';
 import { useAuth } from './AuthContext';
-import { flushQueue, pullNow, hasCloudSession, isSupabaseConfigured } from '../data';
+import { flushQueue, pullNow, ensureCloudSession, isSupabaseConfigured } from '../data';
 
 export function useAppLoadData(
   initialized: boolean,
@@ -83,7 +83,7 @@ export function useAppLoadData(
     try {
       // Reconnect / manual cloud refresh: push pending local bundles, then pull cloud deltas
       // into the local mirror BEFORE reading it so stores hydrate with the latest data.
-      if (forceCloudSync && isSupabaseConfigured() && (await hasCloudSession())) {
+      if (forceCloudSync && isSupabaseConfigured() && (await ensureCloudSession())) {
         try {
           await flushQueue();
           await pullNow();

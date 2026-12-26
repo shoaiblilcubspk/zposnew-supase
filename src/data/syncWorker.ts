@@ -13,7 +13,7 @@
  */
 
 import { getSupabase, isSupabaseConfigured } from './supabaseClient';
-import { hasCloudSession } from './cloudAuth';
+import { hasCloudSession, ensureCloudSession } from './cloudAuth';
 import {
   getPending, markSynced, markError, markFailed, pruneSynced, countPending,
   requeueRecoverable, isDuplicateKeyError, MAX_RECOVERABLE_RETRIES, type SyncQueueRow,
@@ -199,7 +199,9 @@ async function runFlush(): Promise<FlushResult> {
 
   // Strict RLS: without a Supabase Auth session nothing can be pushed. Keep every bundle
   // untouched (pending) instead of burning retries — sync resumes as soon as a session exists.
-  if (!(await hasCloudSession())) return { synced: 0, failed: 0, permanent: 0 };
+  if (!(await hasCloudSession()) && !(await ensureCloudSession())) {
+    return { synced: 0, failed: 0, permanent: 0 };
+  }
 
   // Self-heal: re-arm any bundle parked as `failed` only because of an auto-number
   // collision (§1.7.7). The server now renumbers on the next push, so these drain with

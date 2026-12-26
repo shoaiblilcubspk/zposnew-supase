@@ -50,6 +50,7 @@ Every view in the application must reuse the standardized components in `src/sha
 | **Media Library** | `src/shared/MediaLibrary.tsx` | Content-addressed local image selection & file ingestion |
 | **Segmented Control** | `src/shared/ui/SegmentedControl.tsx` | Flat 32px segmented tabs with hairline active indicator |
 | **Unified Export Button** | `src/shared/export/ExportButton.tsx` | Single mandatory trigger for all reports (PDF/Excel/CSV/Print). Strictly inherits settings printer size (80mm/58mm/A4). Bespoke export triggers banned. |
+| **Pull-to-Refresh (Hard Refresh)** | `src/shared/ui/PullToRefresh.tsx` | Global pull-down gesture mounted once in `src/app/AppContent.tsx` around the main scroll container — every page gets it automatically. Never hand-roll per page. |
 
 ---
 
@@ -396,6 +397,31 @@ Every list, table, and search result must gracefully handle 0 records:
 
 ---
 
+### 23.1 Pull-Down to Hard Refresh — EVERY PAGE, ALWAYS (MANDATORY)
+Pull-down-to-refresh is a **global app behavior**, not a per-screen feature. It MUST be the
+Hard Refresh system (`executeHardRefresh(forceSync)`: push pending bundles → full cloud
+re-pull → re-hydrate stores → flush local SQLite → reload) and MUST work on **every page**,
+always:
+
+* **Single shared component:** `src/shared/ui/PullToRefresh.tsx` (exported from
+  `src/shared/ui/index.ts`). It is mounted ONCE in `src/app/AppContent.tsx` wrapping the
+  main scroll container around `<AppRoutes />`, so every route/screen inherits it
+  automatically. Never add a separate/duplicate pull handler on an individual page.
+* **Trigger rule:** A downward touch drag starting at `scrollTop = 0` on the main scroll
+  container (or any page scroll root) past the threshold arms refresh. Horizontal swipes
+  (tabs/carousels) and nested scrollable lists that are already scrolled are ignored.
+  Releasing arms `onRefresh` → `executeHardRefresh(forceSync)`.
+* **Indicator:** Flat Linear style — 12px neutral text + `RealIcon name="refresh"` (spins
+  while syncing), hairline bottom border only while visible. Zero gradients, zero colored
+  pills, zero cartoon assets. Copy states: `Pull down to refresh` → `Release to refresh &
+  sync` → `Syncing with cloud…`.
+* **Toast truth:** After reload the shared toast reports `System refreshed & synchronized
+  with cloud` or `Refreshed locally — cloud sync incomplete (check Cloud Sync / sign-in)`.
+* **Desktop parity:** The header refresh button remains the desktop pointer equivalent and
+  invokes the exact same `executeHardRefresh(forceSync)` pipeline.
+
+---
+
 ## 24. KEYBOARD SHORTCUT SYSTEM
 - `⌘K` / `Ctrl+K`: Global search & command palette.
 - `⌘S` / `Ctrl+S`: Save form changes.
@@ -476,6 +502,7 @@ Before considering any UI or frontend task complete, verify:
 - [ ] Zero gradients, zero pastel icon tiles, and zero fluffy bubbly radiuses.
 - [ ] High density is preserved: 13px text, 32px rows, hairline borders, single accent color.
 - [ ] Keyboard navigation and shortcuts work smoothly.
+- [ ] Pull-down-to-refresh (shared `PullToRefresh` → `executeHardRefresh(forceSync)`) works on every page via the global AppContent wrapper — never re-implemented per page.
 - [ ] Type checking passes with 0 errors: `npx tsc --noEmit`.
 - [ ] Automated test suite passes with 100% success: `npm test`.
 

@@ -7,8 +7,8 @@ import { useAppLoadData } from './useAppLoadData';
 // import { useAppRealtime } from './useAppRealtime';
 import { useAppPersistence } from './useAppPersistence';
 import {
-  clearCloudSession, countFailed, countPending, flushLocalDb, flushQueue, fullResync,
-  getPullStatus, hasCloudSession, isSupabaseConfigured,
+  clearCloudSession, countFailed, countPending, ensureCloudSession, flushLocalDb, flushQueue,
+  fullResync, getPullStatus, hasCloudSession, isSupabaseConfigured,
 } from '../data';
 import { refreshAllStoresFromLocalDb } from '../lib/sync/storeSync';
 import { sonner } from '../lib/sonner';
@@ -121,7 +121,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           throw new Error('Offline — refreshed from local data only');
         }
-        if (!(await hasCloudSession())) {
+        if (!(await hasCloudSession()) && !(await ensureCloudSession())) {
           throw new Error('Cloud sign-in required — open Settings → Cloud Sync');
         }
 
