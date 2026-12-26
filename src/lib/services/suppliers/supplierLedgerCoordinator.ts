@@ -8,6 +8,7 @@
 import { SupplierTransaction } from '../../../types';
 import { localQuery, localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { safeRandomUUID } from '../../crypto/uuid';
+import { getCurrentActor } from '../../auth/actor';
 import { useInventoryStore } from '../../../stores/inventoryStore';
 
 export interface RecordBillParams {
@@ -43,7 +44,10 @@ function syncSupplierStore(supplierId: string, newBal: number): void {
 export async function recordSupplierBill(params: RecordBillParams): Promise<string> {
   const supplierId = params.supplierId || (params as any).supplier_id;
   if (!supplierId) throw new Error('Supplier ID is required to record bill');
-  const billId = params.referenceId || safeRandomUUID();
+  // PK is ALWAYS a UUID — caller references (expense id etc.) are stored separately, never
+  // reused as a row id (cloud rejects non-UUID ids on uuid PK columns).
+  const billId = safeRandomUUID();
+  const actor = getCurrentActor(params.userId);
   const amount = Number(params.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Supplier bill amount must be a positive number.');
   const newBal = await nextSupplierBalance(supplierId, amount); // payable increases
@@ -61,7 +65,9 @@ export async function recordSupplierBill(params: RecordBillParams): Promise<stri
         quantity: 0,
         cost_price: 0,
         total_amount: amount,
-        added_by: params.userId || 'system',
+        added_by: actor.name,
+        actor_id: actor.id,
+        reference_id: params.referenceId || null,
         notes: params.note || null,
         purchased_at: (params.date || new Date()).toISOString(),
       },
@@ -76,7 +82,10 @@ export async function recordSupplierBill(params: RecordBillParams): Promise<stri
 export async function recordSupplierPayment(params: RecordPaymentParams): Promise<string> {
   const supplierId = params.supplierId || (params as any).supplier_id;
   if (!supplierId) throw new Error('Supplier ID is required to record payment');
-  const paymentId = params.referenceId || safeRandomUUID();
+  // PK is ALWAYS a UUID (caller referenceId like `sup_pay_...` is NOT a uuid and was the
+  // confirmed apply_bundle 400). Keep the supplier marker in `reference` for ledger queries.
+  const paymentId = safeRandomUUID();
+  const actor = getCurrentActor(params.userId);
   const amount = Number(params.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Supplier payment amount must be a positive number.');
   const paymentMode = params.paymentMode || (params as any).payment_type || (params as any).paymentMethod || 'cash';
@@ -93,6 +102,8 @@ export async function recordSupplierPayment(params: RecordPaymentParams): Promis
         mode_code: paymentMode,
         amount: -amount,
         reference: `Supplier Payment: ${supplierId}`,
+        user_id: actor.name,
+        actor_id: actor.id,
       },
     },
   ];

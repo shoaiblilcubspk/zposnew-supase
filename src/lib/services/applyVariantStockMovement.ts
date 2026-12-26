@@ -7,6 +7,7 @@
 import { Product } from '../../types';
 import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../data';
 import { safeRandomUUID } from '../crypto/uuid';
+import { getCurrentActor } from '../auth/actor';
 
 export async function applyVariantStockMovement(params: {
   product: Product;
@@ -20,6 +21,8 @@ export async function applyVariantStockMovement(params: {
   createdAt?: Date;
 }): Promise<void> {
   const { product, variantId, changeQty } = params;
+  const actor = getCurrentActor(params.cashierName);
+  const actorName = actor.name;
 
   const variant = (product.variantData || []).find((v) => v.id === variantId);
   if (!variant) return;
@@ -59,7 +62,8 @@ export async function applyVariantStockMovement(params: {
         reference_id: params.referenceId || null,
         note: params.note || null,
         balance_after: newVariantStock,
-        cashier_name: params.cashierName || 'System',
+        cashier_name: actorName,
+        cashier_id: actor.id,
       },
     },
   ];
@@ -87,7 +91,8 @@ export async function applyVariantStockMovement(params: {
         retail_price: vPrice,
         total_amount: Math.abs(changeQty) * vCost,
         supplier: product.supplier || (changeQty > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
-        added_by: params.cashierName || 'System',
+        added_by: actorName,
+        actor_id: actor.id,
         notes: params.note || (changeQty > 0 ? `Variant Stock Added (${label})` : `Variant Stock Reduced (${label})`),
         purchased_at: nowIso,
         created_at: nowIso,
@@ -114,7 +119,7 @@ export async function applyVariantStockMovement(params: {
         retailPrice: vPrice,
         totalAmount: Math.abs(changeQty) * vCost,
         supplier: product.supplier || (changeQty > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
-        addedBy: params.cashierName || 'System',
+        addedBy: actorName,
         notes: params.note || (changeQty > 0 ? `Variant Stock Added (${label})` : `Variant Stock Reduced (${label})`),
         date: new Date(nowIso),
         type: recordType as any,

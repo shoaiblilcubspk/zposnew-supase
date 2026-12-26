@@ -25,6 +25,19 @@ export function getEffectiveTotal(sale: any): number {
   return num(sale.total);
 }
 
+/**
+ * Revenue net of tax AND net of refunds. Tax is scaled by the net (after-refund)
+ * portion so a fully refunded sale contributes 0 (never -tax) and a partial refund
+ * keeps only its remaining share. Return-mode bills keep their signed total/tax.
+ */
+export function getNetRevenue(sale: any): number {
+  const eff = getEffectiveTotal(sale);
+  const total = num(sale?.total);
+  const tax = num(sale?.taxAmount);
+  const taxNet = total !== 0 ? tax * (eff / total) : (eff === 0 ? 0 : tax);
+  return eff - taxNet;
+}
+
 export function netItemQty(item: any): number {
   const base = item?.weight ? num(item.weight) : num(item?.quantity);
   return base - num(item?.refundedQuantity);
@@ -34,7 +47,7 @@ export function getItemRevenue(item: any, sale: Sale): number {
   const extraChargesTotal = (sale.extraCharges || []).reduce((sum: number, c: any) => sum + num(c.amount), 0);
   const netBillTotal = getEffectiveTotal(sale) - num(sale.taxAmount) - extraChargesTotal;
   const saleItemsSubtotal = sale.items?.reduce((sum: number, i: any) => sum + num(i.subtotal), 0) || 0;
-  const distributionRatio = saleItemsSubtotal > 0 ? netBillTotal / saleItemsSubtotal : 0;
+  const distributionRatio = Math.abs(saleItemsSubtotal) > 0 ? netBillTotal / saleItemsSubtotal : 0;
   const lineSubtotal = num(item.subtotal);
   const refundedRatio = num(item.quantity) > 0
     ? Math.max(0, num(item.quantity) - num(item.refundedQuantity)) / num(item.quantity)

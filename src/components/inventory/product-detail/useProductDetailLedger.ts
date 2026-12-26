@@ -1,6 +1,14 @@
 import { useMemo } from 'react';
 import { Product, PurchaseRecord, Sale } from '../../../types';
 
+/**
+ * Product ledger KPIs derived from the append-only `inventory_ledger` (stock truth).
+ *
+ * Every sale-related movement carries a signed quantity (`INVENTORY_OUT` = negative,
+ * `RETURN` = positive). Net sold units = `-SUM(quantity)`; revenue/COGS are the signed
+ * quantity multiplied by the matching sale line's unit revenue / unit cost. That makes
+ * sales, refunds, edited-bill reversals and return bills all net out naturally.
+ */
 export function useProductDetailLedger({
   product,
   appSales,
@@ -36,40 +44,62 @@ export function useProductDetailLedger({
   }, [appPurchaseRecords, product.id]);
 
   const ledgerKpis = useMemo(() => {
-    let sold = 0, revenue = 0, cogs = 0;
-    const unitCost = product.cost || 0;
+    let sold = 0;
+    let revenue = 0;
+    let cogs = 0;
+    const fallbackUnitCost = Number(product.cost) || 0;
+
     for (const h of productStockHistory) {
-      const qty = Math.abs(Number(h.changeQty) || 0);
-      if (!qty) continue;
+      // Authoritative ledger row quantity is signed (`quantity`), newer shape than old changeQty.
+      const signedQty = Number(h.quantity !== undefined ? h.quantity : h.changeQty) || 0;
+      if (!signedQty) continue;
+
+      const refType = String(h.referenceType || '').toUpperCase();
+      const moveType = String(h.type || '').toUpperCase();
+      const isSaleMovement = refType === 'SALE' || refType === 'RETURN' ||
+        moveType === 'INVENTORY_OUT' || moveType === 'RETURN' || moveType === 'OUT' || moveType === 'SALE';
+      if (!isSaleMovement) continue;
+
+      // Sale OUT is negative ledger qty → positive sold; return/refund/reversal is positive → negative sold.
+      const soldDelta = -signedQty;
+      sold += soldDelta;
+
       const sale = saleById.get(h.referenceId || '');
-      let item: any = sale?.items?.find((i: any) => i.product?.id === product.id);
+      let unitRevenue = 0;
+      let unitCost = fallbackUnitCost;
+
+      let item: any = sale?.items?.find((i: any) =>
+        i.product?.id === product.id || i.productId === product.id
+      );
       if (!item && sale) {
         for (const it of sale.items || []) {
           const a = (it.addonItems || []).find((ad: any) => ad.addon?.addonProductId === product.id);
-          if (a) { item = a; break; }
+          if (a) { item = { ...a, subtotal: undefined, isAddon: true }; break; }
         }
       }
-      const itemQty = item ? Math.abs(Number(item.weight ? item.weight : item.quantity) || 0) : 0;
-      const scale = itemQty > 0 ? qty / itemQty : 1;
 
-      // Retroactive fix for old data where deleted POS returns were saved as 'return' type instead of 'sale'.
-      let effectiveType = h.type;
-      const hNote = (h.note || '').toLowerCase();
-      if (hNote.includes('deleted')) {
-          const rawChange = Number(h.changeQty) || 0;
-          effectiveType = rawChange < 0 ? 'sale' : 'return';
+      if (item) {
+        const itemQty = Number(item.weight ? item.weight : item.quantity) || 0;
+        if (item.isAddon) {
+          unitRevenue = Number(item.price) || 0;
+          unitCost = Number(item.purchaseCost) || Number(item.product?.cost) || fallbackUnitCost;
+        } else {
+          // Signed line total / signed line qty = positive per-unit selling price for both
+          // normal lines (+) and return lines (−).
+          if (itemQty !== 0) unitRevenue = (Number(item.subtotal) || 0) / itemQty;
+          unitCost = Number(item.purchaseCost) || Number(item.product?.cost) || Number(item.unitCost) || fallbackUnitCost;
+        }
+      } else {
+        // No line left (deleted sale): use the current product cost so the reversal pairs
+        // with the original movement and nets to zero.
+        const prodCost = Number(sale?.items?.find?.((i: any) => i.product?.id === product.id)?.product?.cost) || fallbackUnitCost;
+        unitCost = prodCost;
       }
 
-      if (effectiveType === 'sale') {
-        sold += qty;
-        if (item) revenue += (Number(item.subtotal) || 0) * scale;
-        cogs += unitCost * qty;
-      } else if (effectiveType === 'return') {
-        sold -= qty;
-        if (item) revenue -= (Number(item.subtotal) || 0) * scale;
-        cogs -= unitCost * qty;
-      }
+      revenue += soldDelta * unitRevenue;
+      cogs += soldDelta * unitCost;
     }
+
     return { sold, revenue, cogs };
   }, [productStockHistory, saleById, product.id, product.cost]);
 

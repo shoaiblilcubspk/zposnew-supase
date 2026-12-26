@@ -1,8 +1,11 @@
 import { Sale } from '../../types';
 import { getAmountByMethod } from '../../lib/services';
+import { getEffectiveTotal } from '../../lib/reportsUtils';
+import { getCurrentActor } from '../../lib/auth/actor';
 import { formatAppDate, formatAppTime } from '../../lib/dateUtils';
 import { formatNumberWithPrecision } from '../../lib/currencies';
 import { BadgeTone } from '../../shared/ui';
+import { computeWalletTotalsFromData } from '../../lib/walletTotals';
 
 export const getStatusTone = (status: string): BadgeTone => {
   switch (status) {
@@ -38,80 +41,7 @@ export const computeWalletTotals = (
   appPayments: any[],
   startTs: number,
   endTs: number,
-) => {
-  const totals = {
-    cash: 0,
-    card: 0,
-    online: 0,
-    creditReceived: 0,
-    creditGiven: 0,
-    creditRecovered: 0,
-  };
-
-  filteredTransactions.forEach(t => {
-    const addToWallet = (method: 'cash' | 'card' | 'online', amt: number) => {
-      totals[method] = Math.round((totals[method] + amt) * 100) / 100;
-    };
-
-    if (t.status !== 'pending') {
-      addToWallet('cash', getAmountByMethod(t, 'cash'));
-      addToWallet('card', getAmountByMethod(t, 'card'));
-      addToWallet('online', getAmountByMethod(t, 'online'));
-      if (t.status !== 'refunded') {
-        totals.creditGiven += getAmountByMethod(t, 'credit');
-      }
-    }
-
-    if (t.status === 'refunded') {
-      addToWallet('cash', -getAmountByMethod(t, 'cash'));
-      addToWallet('card', -getAmountByMethod(t, 'card'));
-      addToWallet('online', -getAmountByMethod(t, 'online'));
-    } else if (t.status === 'partially_refunded') {
-      const refundedAmt = t.refundedAmount || 0;
-      addToWallet('cash', -(t.paymentMethod === 'split'
-        ? refundedAmt * (getAmountByMethod(t, 'cash') / (t.total || 1))
-        : (t.paymentMethod === 'cash' || !t.paymentMethod ? refundedAmt : 0)));
-      addToWallet('card', -(t.paymentMethod === 'split'
-        ? refundedAmt * (getAmountByMethod(t, 'card') / (t.total || 1))
-        : (t.paymentMethod === 'card' ? refundedAmt : 0)));
-      addToWallet('online', -(t.paymentMethod === 'split'
-        ? refundedAmt * (getAmountByMethod(t, 'online') / (t.total || 1))
-        : (t.paymentMethod === 'online' ? refundedAmt : 0)));
-    }
-  });
-
-  appExpenses?.forEach(e => {
-    const eTs = new Date(e.createdAt).getTime();
-    if (eTs >= startTs && eTs <= endTs) {
-      if (e.paymentMethod === 'cash') totals.cash -= Number(e.amount);
-      if (e.paymentMethod === 'card') totals.card -= Number(e.amount);
-      if (e.paymentMethod === 'online') totals.online -= Number(e.amount);
-    }
-  });
-
-  appPayments?.forEach(p => {
-    const pTs = new Date(p.createdAt || p.created_at || p.timestamp).getTime();
-    if (pTs >= startTs && pTs <= endTs) {
-      const amt = Number(p.amount);
-      const method = (p.paymentMethod || p.paymentType || p.method || 'cash') as 'cash' | 'card' | 'online';
-      
-      if (p.direction === 'in') {
-        if (method === 'cash') totals.cash += amt;
-        if (method === 'card') totals.card += amt;
-        if (method === 'online') totals.online += amt;
-        
-        totals.creditReceived += amt; // legacy tracker
-        totals.creditRecovered += amt; // any incoming payment is a recovery (since payments are against ledger)
-      } else if (p.direction === 'out') {
-        if (method === 'cash') totals.cash -= amt;
-        if (method === 'card') totals.card -= amt;
-        if (method === 'online') totals.online -= amt;
-      }
-    }
-  });
-
-  return totals;
-};
+) => computeWalletTotalsFromData(filteredTransactions, appExpenses, appPayments, startTs, endTs);
 
 export const buildExportColumns = (isAdmin: boolean) => {
   const cols: any[] = [
@@ -157,7 +87,7 @@ export const buildExportRows = (
     const customerName = customer?.name || sale.customerName || 'Walk-in';
     const customerPhone = customer?.phone || '';
     const cashierUser = appUsers.find(u => u.name === sale.cashier || u.email === sale.cashier);
-    const cashierName = sale.cashier || 'System';
+    const cashierName = sale.cashier || getCurrentActor().name;
     const cashierAt = cashierUser?.username ? `@${cashierUser.username}` : '';
 
     const saleItems = sale.items || [];
@@ -177,9 +107,11 @@ export const buildExportRows = (
     // refunded/partially-refunded sale is never overstated. Fully refunded → 0 (goods back
     // → COGS 0 too); partial → total minus the refunded portion.
     const refundedAmount = Number(sale.refundedAmount) || 0;
-    const isRefunded = sale.status === 'refunded' || (sale as any).isDeleted;
-    const netTotal = isRefunded ? 0 : Math.max(0, (Number(sale.total) || 0) - refundedAmount);
-    const netCogs = isRefunded ? 0 : totalCostLocal;
+    const isRefunded = sale.status === 'refunded' || sale.status === 'deleted' || (sale as any).isDeleted;
+    const netTotal = isRefunded ? 0 : getEffectiveTotal(sale);
+    const grossTotal = Number(sale.total) || 0;
+    const netRatio = grossTotal !== 0 ? netTotal / grossTotal : 1;
+    const netCogs = isRefunded ? 0 : totalCostLocal * netRatio;
 
     return {
       date: formatAppDate(dateObj, country),

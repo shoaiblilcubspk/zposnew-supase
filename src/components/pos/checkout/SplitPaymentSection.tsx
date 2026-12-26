@@ -32,7 +32,9 @@ export function SplitPaymentSection({
   ];
 
   const splitSum = (parseFloat(splitAmountA) || 0) + (parseFloat(splitAmountB) || 0);
-  const isMatch = Math.abs(splitSum - finalTotal) < 0.01;
+  const billMagnitude = Math.abs(finalTotal);
+  const isReturn = finalTotal < 0;
+  const isMatch = Math.abs(splitSum - billMagnitude) < 0.01;
 
   return (
     <div className="space-y-2.5">
@@ -78,10 +80,10 @@ export function SplitPaymentSection({
         }`}
       >
         <div>
-          <p className="text-[11px] font-medium uppercase tracking-wider mb-0.5">Split Total</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider mb-0.5">{isReturn ? 'Split Refund Total' : 'Split Total'}</p>
           <p className="text-[15px] font-mono font-semibold tabular-nums">
             {formatCurrency(splitSum, currency)}
-            <span className="text-[12px] font-normal opacity-60"> / {formatCurrency(finalTotal, currency)}</span>
+            <span className="text-[12px] font-normal opacity-60"> / {formatCurrency(billMagnitude, currency)}</span>
           </p>
         </div>
       </div>

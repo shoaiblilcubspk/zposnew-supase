@@ -26,8 +26,9 @@ export function useExpenseManagerActions(opts: UseExpenseManagerActionsOpts) {
     const { supplierId, ...expenseCore } = expenseData;
     const fullExpenseData = {
       ...expenseCore,
-      addedBy: appCurrentUser?.name || appCurrentUser?.username || 'Operator',
-    };
+      addedBy: appCurrentUser?.name || appCurrentUser?.username || 'System',
+      actorId: appCurrentUser?.id || null,
+    } as any;
 
     try {
       if (editingExpense) {
@@ -37,8 +38,8 @@ export function useExpenseManagerActions(opts: UseExpenseManagerActionsOpts) {
         try {
           const { localQueryOne } = await import('../../data');
           const billRow = await localQueryOne<any>(
-            `SELECT id, supplier_id FROM purchase_records WHERE (id = ? OR notes = ?) AND deleted_at IS NULL LIMIT 1;`,
-            [editingExpense.id, editingExpense.id]
+            `SELECT id, supplier_id FROM purchase_records WHERE (id = ? OR reference_id = ? OR notes = ?) AND deleted_at IS NULL LIMIT 1;`,
+            [editingExpense.id, editingExpense.id, editingExpense.id]
           );
           const linkedBill = billRow ? { id: billRow.id, supplierId: billRow.supplier_id, note: undefined as any } : null;
           const newAmount = Number(fullExpenseData.amount) || 0;

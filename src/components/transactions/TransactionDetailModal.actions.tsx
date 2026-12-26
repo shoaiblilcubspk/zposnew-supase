@@ -8,6 +8,7 @@ import { sonner } from '../../lib/sonner';
 import { formatCurrency } from '../../lib/currencies';
 import { useSalesStore, useCustomersStore, useCartStore } from '../../stores';
 import { useActionGuard } from '../../hooks/useActionGuard';
+import { getCurrentActor } from '../../lib/auth/actor';
 
 type SupervisorGate = { action: 'delete' } | { action: 'refund'; request: RefundRequest } | null;
 
@@ -62,7 +63,7 @@ export function useTransactionDetailActions({
 
   const { isProcessing: isProcessingRefund, guardedAction: executeRefund } = useActionGuard(async (request: RefundRequest, overrideToken?: { p_user_id: string; p_role: string; p_sig: string } | null) => {
     try {
-      await salesService.returnSale(transaction.id, request, profile?.name || 'Cashier', overrideToken);
+      await salesService.returnSale(transaction.id, request, getCurrentActor().name, overrideToken);
 
       const updatedTx: Sale = {
         ...transaction,
@@ -117,7 +118,7 @@ export function useTransactionDetailActions({
     if (!result.isConfirmed) return;
 
     try {
-      await salesService.delete(transaction.id, profile?.name || 'Admin');
+      await salesService.delete(transaction.id, getCurrentActor().name);
       useSalesStore.getState().deleteSale(transaction.id);
       sonner.success('Sale permanently deleted and records reverted.');
       onClose();
@@ -146,7 +147,7 @@ export function useTransactionDetailActions({
       const token = await signWithSupervisor(action, email, password);
       if (!token) return false;
       if (supervisorGate.action === 'delete') {
-        await salesService.delete(transaction.id, profile?.name || 'Admin', undefined, token);
+        await salesService.delete(transaction.id, getCurrentActor().name, undefined, token);
         useSalesStore.getState().deleteSale(transaction.id);
         sonner.success('Admin approved. Sale permanently deleted.');
         onClose();

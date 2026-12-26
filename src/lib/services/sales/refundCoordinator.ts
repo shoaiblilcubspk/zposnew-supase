@@ -21,6 +21,7 @@ import {
 } from '../inventory/inventoryLedgerRepository';
 import { buildSaleAuditLogOp } from '../auditLogService';
 import { safeRandomUUID } from '../../crypto/uuid';
+import { getCurrentActor } from '../../auth/actor';
 
 interface LineAmounts {
   qty: number;
@@ -111,11 +112,14 @@ export function calculateRefundAmount(sale: any, items: Array<{ index: number; q
 export async function processSaleRefund(
   saleId: string,
   request?: RefundRequest,
-  cashierName = 'cashier',
+  cashierName?: string,
   operationId?: string
 ): Promise<boolean> {
   const now = Date.now();
   const operation_id = operationId ?? newOperationId();
+  const actor = getCurrentActor(cashierName);
+  const actorName = actor.name;
+  const actorId = actor.id;
 
   const saleRow = await localQueryOne<any>(`SELECT * FROM sales WHERE id = ?;`, [saleId]);
   if (!saleRow) throw new Error(`Sale ${saleId} not found.`);
@@ -130,6 +134,11 @@ export async function processSaleRefund(
   }
   if (status !== 'completed' && status !== 'partially_refunded') {
     throw new Error(`Cannot refund sale in status "${status}".`);
+  }
+  // A return receipt (negative total) is already a reversal of a sale; void it if it must
+  // be reversed, never run the positive-sale refund payout flow on it.
+  if ((Number(saleRow.total_amount) || 0) < 0) {
+    throw new Error('Cannot refund a return receipt.');
   }
 
   const saleItems = await localQuery<any>(
@@ -217,10 +226,12 @@ export async function processSaleRefund(
     table: 'sale_refunds',
     op: 'insert',
     row: {
+      id: safeRandomUUID(),
       sale_id: saleId,
       amount: refundToApply,
       reason: request?.reason || null,
-      refunded_by: cashierName,
+      refunded_by: actorName,
+      refunded_by_id: actorId || null,
       device_id: saleRow.device_id || null,
       items_json: JSON.stringify(returnList),
     },
@@ -243,7 +254,7 @@ export async function processSaleRefund(
     );
     if (!prod || Number(prod.track_inventory) === 0 || Number(prod.is_service) === 1) continue;
     const rec: InventoryTxRecord = {
-      id: `itx_refund_${saleId}_${ret.index}_${safeRandomUUID().slice(0, 8)}`,
+      id: safeRandomUUID(),
       productId: ret.productId,
       variantId: ret.variantId,
       type: 'RETURN',
@@ -251,7 +262,8 @@ export async function processSaleRefund(
       referenceType: 'RETURN',
       referenceId: saleId,
       deviceId: saleRow.device_id || '',
-      userId: cashierName,
+      userId: actorName,
+      actorId,
       notes: `Return: ${saleRow.invoice_number}`,
       createdAt: now,
     };
@@ -278,12 +290,14 @@ export async function processSaleRefund(
     ops.push({
       table: 'payments', op: 'insert',
       row: {
+        id: safeRandomUUID(),
         sale_id: saleId,
         mode_code: refundMethod,
         amount: -refundToApply,
         reference: `Refund payout (${saleRow.invoice_number})`,
         device_id: saleRow.device_id || null,
-        user_id: cashierName,
+        user_id: actorName,
+        actor_id: actorId || null,
       },
     });
   } else if (saleRow.payment_method === 'split' && origPayments.length > 0) {
@@ -299,12 +313,14 @@ export async function processSaleRefund(
       ops.push({
         table: 'payments', op: 'insert',
         row: {
+          id: safeRandomUUID(),
           sale_id: saleId,
           mode_code: p.mode_code,
           amount: -Math.abs(share),
           reference: `Refund payout (${saleRow.invoice_number})`,
           device_id: saleRow.device_id || null,
-          user_id: cashierName,
+          user_id: actorName,
+          actor_id: actorId || null,
         },
       });
     });
@@ -312,12 +328,14 @@ export async function processSaleRefund(
     ops.push({
       table: 'payments', op: 'insert',
       row: {
+        id: safeRandomUUID(),
         sale_id: saleId,
         mode_code: saleRow.payment_method || 'cash',
         amount: -refundToApply,
         reference: `Refund payout (${saleRow.invoice_number})`,
         device_id: saleRow.device_id || null,
-        user_id: cashierName,
+        user_id: actorName,
+        actor_id: actorId || null,
       },
     });
   }
@@ -342,7 +360,8 @@ export async function processSaleRefund(
         payment_mode: 'credit',
         notes: `Refund: ${saleRow.invoice_number}`,
         device_id: saleRow.device_id || null,
-        user_id: cashierName,
+        user_id: actorName,
+        actor_id: actorId || null,
       },
     });
   }
@@ -352,7 +371,8 @@ export async function processSaleRefund(
     saleId,
     invoiceNumber: saleRow.invoice_number,
     action: newStatus === 'refunded' ? 'refunded' : 'partially_refunded',
-    performedByName: cashierName,
+    performedByName: actorName,
+    performedById: actorId,
     note: `Refund ${refundToApply}${request?.reason ? ' — ' + request.reason : ''}`,
   }));
   await atomicWrite(ops, { operation_id, action: 'refund_sale' });

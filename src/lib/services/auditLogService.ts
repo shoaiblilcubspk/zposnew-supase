@@ -7,6 +7,7 @@
 
 import { insertRow, type AtomicInsert } from '../../data';
 import { getDeviceId } from '../deviceId';
+import { getCurrentActor } from '../auth/actor';
 
 export type SaleAuditAction =
   | 'created' | 'edited' | 'deleted' | 'refunded' | 'partially_refunded'
@@ -18,6 +19,7 @@ export interface SaleAuditEntry {
   invoiceNumber?: string;
   action: SaleAuditAction;
   performedByName?: string;
+  performedById?: string | null;
   performedByRole?: string;
   note?: string;
   meta?: any;
@@ -25,12 +27,16 @@ export interface SaleAuditEntry {
 
 /** Build the append-only sale_audit_log row for a sale action (no write). */
 function buildSaleAuditRow(entry: SaleAuditEntry): Record<string, any> {
+  const actor = getCurrentActor(entry.performedByName);
+  const performedByName = entry.performedByName?.trim() || actor.name;
+  const performedById = entry.performedById !== undefined ? entry.performedById : actor.id;
   return {
     sale_id: entry.saleId || null,
     invoice_number: entry.invoiceNumber || null,
     action: entry.action,
-    performed_by_name: entry.performedByName || null,
-    performed_by_role: entry.performedByRole || null,
+    performed_by_name: performedByName,
+    performed_by_id: performedById || null,
+    performed_by_role: entry.performedByRole || actor.role,
     device_id: getDeviceId(),
     note: entry.note || null,
     meta: entry.meta ? JSON.stringify(entry.meta) : null,

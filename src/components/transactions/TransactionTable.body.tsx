@@ -11,6 +11,8 @@ import { sonner } from '../../lib/sonner';
 import { Badge, Button, Pagination } from '../../shared/ui';
 import { getStatusTone } from './TransactionTable.utils';
 import { TransactionTableMobile } from './TransactionTable.mobile';
+import { useActionGuard } from '../../hooks/useActionGuard';
+import { getCurrentActor } from '../../lib/auth/actor';
 
 interface TransactionTableProps {
   transactions: Sale[];
@@ -81,25 +83,26 @@ export function TransactionTable({
       } catch { sonner.error('Error.'); }
     }
   };
-  const handleDeleteSale = async (tx: Sale) => {
+  // Synchronous in-flight guard (useActionGuard): a double-click can never start two
+  // overlapping delete transactions — one sale reverses exactly once.
+  const { guardedAction: handleDeleteSale } = useActionGuard(async (tx: Sale) => {
     const isGhost = !tx.items || tx.items.length === 0 || !tx.total;
     const title = isGhost ? 'Delete Empty Record?' : 'Delete Sale?';
     const msg = isGhost ? 'Remove this empty/ghost row?' : 'Revert all records?';
     const res = await sonner.confirm(title, msg, 'Delete');
-    if (res.isConfirmed) {
-      try {
-        await salesService.delete(tx.id, profile?.name || 'Admin');
-        useSalesStore.getState().deleteSale(tx.id);
-        sonner.success('Deleted.');
-      } catch (err) {
-        if (/APPROVAL_REQUIRED|FORBIDDEN/i.test(String((err as any)?.message))) {
-          sonner.error('Admin approval required to delete a sale.');
-        } else {
-          sonner.error('Error.');
-        }
+    if (!res.isConfirmed) return;
+    try {
+      await salesService.delete(tx.id, getCurrentActor().name);
+      useSalesStore.getState().deleteSale(tx.id);
+      sonner.success('Deleted.');
+    } catch (err) {
+      if (/APPROVAL_REQUIRED|FORBIDDEN/i.test(String((err as any)?.message))) {
+        sonner.error('Admin approval required to delete a sale.');
+      } else {
+        sonner.error('Error.');
       }
     }
-  };
+  });
   if (isLoading) {
     return (
       <div className="flex-1 flex items-center justify-center p-8">
@@ -118,41 +121,42 @@ export function TransactionTable({
     <div className="bg-white dark:bg-surface rounded-md border border-neutral-200 dark:border-white/[0.08] shadow-none overflow-hidden sm:min-h-[calc(100vh-340px)] min-h-[260px] flex flex-col justify-between">
       {/* Desktop View */}
       <div className="hidden lg:block overflow-x-auto flex-1">
-        <table className="table w-full">
-          <thead className="h-10 bg-neutral-50 dark:bg-white/[0.02] border-b border-neutral-200 dark:border-white/[0.08]">
+        <table className="w-full border-collapse">
+          <thead className="h-9 bg-neutral-50 dark:bg-white/[0.02] border-b border-neutral-200 dark:border-white/[0.08]">
             <tr>
-              <th className="px-3.5 py-2.5 text-left text-[13px] font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">{"Receipt"}</th>
-              <th className="px-3.5 py-2.5 text-left text-[13px] font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">{"Date"}</th>
-              <th className="px-3.5 py-2.5 text-left text-[13px] font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">{"Customer"}</th>
-              <th className="px-3.5 py-2.5 text-center text-[13px] font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">{"Items"}</th>
-              <th className="px-3.5 py-2.5 text-left text-[13px] font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">{"Total"}</th>
-              <th className="px-3.5 py-2.5 text-left text-[13px] font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">{"Status"}</th>
-              <th className="px-3.5 py-2.5 text-right text-[13px] font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">{"Action"}</th>
+              <th className="px-4 py-2 text-left text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider whitespace-nowrap">{"Receipt"}</th>
+              <th className="px-4 py-2 text-left text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider whitespace-nowrap">{"Date"}</th>
+              <th className="px-4 py-2 text-left text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider">{"Customer"}</th>
+              <th className="px-3 py-2 text-center text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider whitespace-nowrap">{"Items"}</th>
+              <th className="px-3 py-2 text-center text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider whitespace-nowrap">{"Payment"}</th>
+              <th className="px-3 py-2 text-center text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider whitespace-nowrap">{"Status"}</th>
+              <th className="px-4 py-2 text-right text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider whitespace-nowrap">{"Total"}</th>
+              <th className="px-4 py-2 text-right text-[11.5px] font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wider whitespace-nowrap">{"Action"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100 dark:divide-white/[0.04]">
             {transactions.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-16 text-center text-neutral-600 dark:text-neutral-300 text-[14px] font-mono font-medium">
+                <td colSpan={8} className="px-4 py-16 text-center text-neutral-600 dark:text-neutral-300 text-[14px] font-mono font-medium">
                   {isSearchingRemote ? "Searching all records..." : "No sales found for this filter."}
                 </td>
               </tr>
             ) : transactions.map(tx => (
-              <tr key={tx.id} className="hover:bg-neutral-50 dark:hover:bg-white/[0.02] transition-colors border-b border-neutral-100 dark:border-white/[0.04] h-13">
-                <td className="px-3.5 py-2.5">
-                  <div className="text-[14px] font-mono font-bold text-neutral-900 dark:text-white">#{tx.invoiceNumber || tx.receiptNumber}</div>
+              <tr key={tx.id} className="hover:bg-neutral-50 dark:hover:bg-white/[0.02] transition-colors border-b border-neutral-100 dark:border-white/[0.04]">
+                <td className="px-4 py-2.5 whitespace-nowrap align-middle">
+                  <div className="text-[13.5px] font-mono font-bold text-neutral-900 dark:text-white">#{tx.invoiceNumber || tx.receiptNumber}</div>
                   {tx.dcNumber && (
-                    <div className="flex items-center gap-1 mt-0.5 text-[12px] font-mono font-semibold text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-white/[0.06] px-1.5 py-0.5 rounded w-fit">
+                    <div className="flex items-center gap-1 mt-0.5 text-[11.5px] font-mono font-semibold text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-white/[0.06] px-1.5 py-0.5 rounded w-fit">
                       <Hash className="w-3 h-3" /> DC: {tx.dcNumber}
                     </div>
                   )}
                 </td>
-                <td className="px-3.5 py-2.5">
-                  <div className="text-[13.5px] font-mono font-bold text-neutral-900 dark:text-white">{formatAppDate(tx.timestamp, country)}</div>
-                  <div className="text-[12px] text-neutral-600 dark:text-neutral-400 font-mono font-medium">{formatAppTime(tx.timestamp, country, false)}</div>
+                <td className="px-4 py-2.5 whitespace-nowrap align-middle">
+                  <div className="text-[13px] font-mono font-semibold text-neutral-900 dark:text-white">{formatAppDate(tx.timestamp, country)}</div>
+                  <div className="text-[11.5px] text-neutral-500 dark:text-neutral-400 font-mono">{formatAppTime(tx.timestamp, country, false)}</div>
                 </td>
-                <td className="px-3.5 py-2.5 text-[13.5px] text-neutral-700 dark:text-neutral-300">
-                  <div className="font-bold text-neutral-900 dark:text-white text-[14px] leading-tight">{tx.customerName || "Walk-in"}</div>
+                <td className="px-4 py-2.5 text-[13px] text-neutral-700 dark:text-neutral-300 align-middle">
+                  <div className="font-semibold text-neutral-900 dark:text-white text-[13.5px] leading-tight">{tx.customerName || "Walk-in"}</div>
                   <div className="flex items-center gap-1.5 flex-wrap mt-1">
                     {tx.cashier && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/[0.08]" title={`Cashier: ${tx.cashier}`}>
@@ -168,22 +172,16 @@ export function TransactionTable({
                     )}
                   </div>
                 </td>
-                <td className="px-3.5 py-2.5 text-center">
-                  <span className="inline-flex items-center gap-1.5 font-mono font-bold text-[13.5px] text-neutral-900 dark:text-white tabular-nums bg-neutral-100 dark:bg-white/[0.06] px-2.5 py-0.5 rounded-md border border-neutral-200 dark:border-white/[0.08]">
+                <td className="px-3 py-2.5 text-center whitespace-nowrap align-middle">
+                  <span className="inline-flex items-center gap-1.5 font-mono font-bold text-[13px] text-neutral-900 dark:text-white tabular-nums bg-neutral-100 dark:bg-white/[0.06] px-2.5 py-0.5 rounded border border-neutral-200 dark:border-white/[0.08]">
                     <Package className="w-3.5 h-3.5 text-neutral-500 dark:text-neutral-400" />
                     {getItemCount(tx)}
                   </span>
                 </td>
-                <td className="px-3.5 py-2.5 text-[14.5px] sm:text-[15px] font-mono font-black text-neutral-900 dark:text-white tabular-nums">
-                  <div>{formatCurrency(tx.total, currency)}</div>
-                  {tx.refundedAmount > 0 && (
-                    <div className="text-[12px] font-mono font-bold text-rose-500 mt-0.5">
-                      -{formatCurrency(tx.refundedAmount, currency)} {tx.status === 'partially_refunded' ? 'Refunded' : ''}
-                    </div>
-                  )}
-                  {tx.paymentMethod && (
-                    <div className="flex items-center gap-1 mt-1 flex-wrap">
-                      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-mono font-bold uppercase tracking-tight ${
+                <td className="px-3 py-2.5 text-center whitespace-nowrap align-middle">
+                  {tx.paymentMethod ? (
+                    <div className="inline-flex items-center justify-center gap-1">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10.5px] font-mono font-bold uppercase tracking-tight ${
                         tx.paymentMethod === 'cash'
                           ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40'
                           : tx.paymentMethod === 'credit'
@@ -194,18 +192,28 @@ export function TransactionTable({
                       </span>
                       {((tx.deliveryFee != null && Number(tx.deliveryFee) > 0) || (tx.extraCharges && tx.extraCharges.some((c: any) => Number(c.amount) > 0))) && (
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-tight bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/40" title="Includes Delivery Charges (DC)">
-                          + DC
+                          +DC
                         </span>
                       )}
                     </div>
+                  ) : (
+                    <span className="text-neutral-400 font-mono text-[11px]">—</span>
                   )}
                 </td>
-                <td className="px-3.5 py-2.5">
+                <td className="px-3 py-2.5 text-center whitespace-nowrap align-middle">
                   <Badge tone={getStatusTone(tx.status)} size="md">
                     {tx.status || 'Ghost / Empty'}
                   </Badge>
                 </td>
-                <td className="px-3.5 py-2 text-right">
+                <td className="px-4 py-2.5 text-right whitespace-nowrap text-[13.5px] font-mono font-bold text-neutral-900 dark:text-white tabular-nums align-middle">
+                  <div>{formatCurrency(tx.total, currency)}</div>
+                  {tx.refundedAmount > 0 && (
+                    <div className="text-[11px] font-mono font-semibold text-rose-500 mt-0.5">
+                      -{formatCurrency(tx.refundedAmount, currency)} {tx.status === 'partially_refunded' ? 'Ref' : ''}
+                    </div>
+                  )}
+                </td>
+                <td className="px-4 py-2 text-right whitespace-nowrap align-middle">
                   <div className="flex items-center justify-end gap-1">
                     <Button variant="ghost" size="sm" onClick={() => onView(tx)} className="!p-1.5 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white" title="View Detail"><Eye className="h-4 w-4" /></Button>
                     <Button variant="ghost" size="sm" onClick={() => onReprint(tx)} className="!p-1.5 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white" title="Quick Print"><Printer className="h-4 w-4" /></Button>
@@ -237,27 +245,26 @@ export function TransactionTable({
             ))}
           </tbody>
           {transactions.length > 0 && (
-            <tfoot className="bg-neutral-50 dark:bg-white/[0.03] border-t-2 border-neutral-300 dark:border-white/[0.12]">
-              <tr className="h-12">
-                <td className="px-3.5 py-2.5 font-bold text-neutral-900 dark:text-white">
-                  <div className="flex items-center gap-1.5 font-mono text-[13px] uppercase tracking-wider">
+            <tfoot className="bg-neutral-50 dark:bg-white/[0.03] border-t border-neutral-200 dark:border-white/[0.1]">
+              <tr className="h-10">
+                <td colSpan={3} className="px-4 py-2 font-bold text-neutral-900 dark:text-white">
+                  <div className="flex items-center gap-1.5 font-mono text-[12px] uppercase tracking-wider">
                     <span>Total:</span>
                     <span className="font-bold text-primary">{transactions.length} Sales</span>
                   </div>
                 </td>
-                <td className="px-3.5 py-2.5"></td>
-                <td className="px-3.5 py-2.5"></td>
-                <td className="px-3.5 py-2.5 text-center font-mono font-bold text-[14.5px] text-neutral-900 dark:text-white tabular-nums">
+                <td className="px-3 py-2 text-center font-mono font-bold text-[13px] text-neutral-900 dark:text-white tabular-nums whitespace-nowrap">
                   <div className="inline-flex items-center justify-center gap-1.5">
-                    <Package className="w-4 h-4 text-primary" />
+                    <Package className="w-3.5 h-3.5 text-primary" />
                     <span>{pageTotalItems} Items</span>
                   </div>
                 </td>
-                <td className="px-3.5 py-2.5 font-mono font-black text-[15.5px] text-neutral-900 dark:text-white tabular-nums">
+                <td className="px-3 py-2"></td>
+                <td className="px-3 py-2"></td>
+                <td className="px-4 py-2 text-right font-mono font-bold text-[14px] text-neutral-900 dark:text-white tabular-nums whitespace-nowrap">
                   {formatCurrency(pageTotalRevenue, currency)}
                 </td>
-                <td className="px-3.5 py-2.5"></td>
-                <td className="px-3.5 py-2.5"></td>
+                <td className="px-4 py-2"></td>
               </tr>
             </tfoot>
           )}

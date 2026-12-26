@@ -21,6 +21,7 @@ export function mapSqliteExpense(row: any): Expense {
     notes: row.notes || '',
     storeType: (row.store_type || undefined) as Expense['storeType'],
     addedBy: row.user_id || 'Operator',
+    actorId: row.actor_id || undefined,
     createdAt: row.created_at ? new Date(row.created_at) : new Date(),
     updatedAt: row.updated_at ? new Date(row.updated_at) : undefined,
   };
@@ -46,7 +47,8 @@ export async function getExpensesByDateRange(startDate: Date, endDate: Date): Pr
 
 export async function createExpense(
   expense: Omit<Expense, 'id' | 'createdAt'>,
-  userId = 'system'
+  userId = 'System',
+  actorId?: string | null
 ): Promise<Expense> {
   const spentAt = (expense.date ? new Date(expense.date) : new Date()).toISOString();
   const row = await insertRow('expenses', {
@@ -57,6 +59,7 @@ export async function createExpense(
     store_type: expense.storeType ?? 'retail',
     notes: expense.notes || null,
     user_id: userId,
+    actor_id: actorId || null,
     spent_at: spentAt,
   });
   return mapSqliteExpense(row);
@@ -65,7 +68,8 @@ export async function createExpense(
 export async function updateExpense(
   id: string,
   updates: Partial<Expense>,
-  _userId = 'system'
+  _userId = 'System',
+  _actorId?: string | null
 ): Promise<Expense> {
   const existing = await getExpenseById(id);
   if (!existing) throw new Error('Expense not found');

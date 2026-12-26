@@ -1,10 +1,11 @@
 /**
  * Sale Delete & Void Service
- * Executes atomic sale voiding and inventory restoration locally.
+ * Executes atomic sale deletion (soft-delete tombstone + safe remaining reversal).
  */
 
 import { Product } from '../../types';
 import { voidSale } from './sales/saleEditCoordinator';
+import { getCurrentActor } from '../auth/actor';
 
 export async function deleteSale(
   id: string,
@@ -12,5 +13,6 @@ export async function deleteSale(
   _editInfo?: any,
   _overrideToken?: any
 ): Promise<Product[]> {
-  return await voidSale(id, 'Deleted by cashier', currentCashierName);
+  const actor = getCurrentActor(currentCashierName);
+  return await voidSale(id, 'Deleted by user', actor.name);
 }

@@ -4,7 +4,7 @@
  */
 
 import { localQuery, insertRow, type AtomicInsert } from '../../data';
-import { getActor } from '../actionToken';
+import { getCurrentActor } from '../auth/actor';
 
 export interface PriceChangeInput {
   productId: string;
@@ -17,14 +17,15 @@ export interface PriceChangeInput {
 
 /** Build the append-only price_history row (no write). */
 function buildPriceHistoryRow(input: PriceChangeInput): Record<string, any> {
-  const actor = getActor();
+  const actor = getCurrentActor();
   return {
     product_id: input.productId,
     old_price: input.oldPrice ?? null,
     new_price: input.newPrice ?? null,
     old_cost: input.oldCost ?? null,
     new_cost: input.newCost ?? null,
-    changed_by: actor?.id ?? null,
+    changed_by: actor.name,
+    actor_id: actor.id,
     note: input.note ?? null,
   };
 }

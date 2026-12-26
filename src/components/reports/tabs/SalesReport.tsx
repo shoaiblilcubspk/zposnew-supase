@@ -3,6 +3,7 @@ import { ShoppingBag, ShoppingCart } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { formatCurrency } from '../../../lib/currencies';
 import { Sale } from '../../../types';
+import { getEffectiveTotal } from '../../../lib/reportsUtils';
 
 import { SalesHistoryTable } from './sales/SalesHistoryTable';
 import { SalesSummaryStats } from './sales/SalesSummaryStats';
@@ -46,10 +47,7 @@ interface SalesReportProps {
 export function SalesReport({
   filteredSales, salesData, categoryData, saleTypeData, topProducts, featureAnalytics, totalRevenue, totalTransactions, averageTransaction, totalCostOfGoods, grossProfit, totalExpenseAmount, netProfit, walletStats, currency, theme, country, users, retailEnabled = true, wholesaleEnabled
 }: SalesReportProps) {
-  const netTotal = (s: any) =>
-    s.status === 'refunded' || s.status === 'deleted' ? 0 :
-    s.status === 'partially_refunded' ? (Number(s.total) || 0) - (Number(s.refundedAmount) || 0) :
-    (Number(s.total) || 0);
+  const netTotal = (s: any) => getEffectiveTotal(s);
 
   const { retailVol, retailCount, wholesaleVol, wholesaleCount } = useMemo(() => {
     let rVol = 0, rCount = 0;

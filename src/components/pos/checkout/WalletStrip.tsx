@@ -3,15 +3,15 @@ import { RealIcon } from '../../../shared/icons';
 import { formatCurrency } from '../../../lib/currencies';
 import { localQuery } from '../../../data';
 import { getStartOfDayInTimezone, getEndOfDayInTimezone } from '../../../lib/dateUtils';
-import { getAmountByMethod, paymentModesService } from '../../../lib/services';
+import { paymentModesService } from '../../../lib/services';
 import { getSalesByDateRange } from '../../../lib/services/sales/salesRepository';
+import { computeWalletTotalsFromData } from '../../../lib/walletTotals';
 import { useSettingsStore, useSalesStore } from '../../../stores';
 
 export function WalletStrip({ currency, timezone }: { currency: string, timezone?: string }) {
   const appSettings = useSettingsStore(s => s.settings);
   const salesVersion = useSalesStore(s => s.sales); // recompute when sales change (reactivity)
   const [modes, setModes] = useState<any[]>([]);
-  const [, setCreditReceived] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -27,70 +27,24 @@ export function WalletStrip({ currency, timezone }: { currency: string, timezone
       const end = getEndOfDayInTimezone(new Date(), tz);
       const todaySales = await getSalesByDateRange(start.getTime(), end.getTime()).catch(() => []);
 
-      // 3. Compute totals
-      const totals = { cash: 0, card: 0, online: 0 };
-      let creditGivenTotal = 0;
-      let creditReceivedTotal = 0;
-      todaySales.forEach((t: any) => {
-        const addToWallet = (method: 'cash' | 'card' | 'online', amt: number) => {
-          totals[method] = Math.round((totals[method] + amt) * 100) / 100;
-        };
-
-        if (t.status !== 'pending') {
-          addToWallet('cash', getAmountByMethod(t, 'cash'));
-          addToWallet('card', getAmountByMethod(t, 'card'));
-          addToWallet('online', getAmountByMethod(t, 'online'));
-          if (t.status !== 'refunded') {
-            creditGivenTotal = Math.round((creditGivenTotal + getAmountByMethod(t, 'credit')) * 100) / 100;
-          }
-        }
-
-        if (t.status === 'refunded') {
-          addToWallet('cash', -getAmountByMethod(t, 'cash'));
-          addToWallet('card', -getAmountByMethod(t, 'card'));
-          addToWallet('online', -getAmountByMethod(t, 'online'));
-        } else if (t.status === 'partially_refunded') {
-          const refundedAmt = t.refundedAmount || 0;
-          addToWallet('cash', -(t.paymentMethod === 'split'
-            ? refundedAmt * (getAmountByMethod(t, 'cash') / (t.total || 1))
-            : (t.paymentMethod === 'cash' || !t.paymentMethod ? refundedAmt : 0)));
-          addToWallet('card', -(t.paymentMethod === 'split'
-            ? refundedAmt * (getAmountByMethod(t, 'card') / (t.total || 1))
-            : (t.paymentMethod === 'card' ? refundedAmt : 0)));
-          addToWallet('online', -(t.paymentMethod === 'split'
-            ? refundedAmt * (getAmountByMethod(t, 'online') / (t.total || 1))
-            : (t.paymentMethod === 'online' ? refundedAmt : 0)));
-        }
-      });
-
-      // 4. Today's standalone payments (customer repayments in / supplier payments out) + expenses.
+      // 3. Fetch today's standalone payments + expenses, then compute ONE net wallet total
+      //    (shared with the Transactions header so both screens always agree).
       const startIso = start.toISOString();
       const endIso = end.toISOString();
-      const todayPayments = await localQuery<any>(
-        `SELECT * FROM payments WHERE sale_id IS NULL AND created_at BETWEEN ? AND ?;`,
-        [startIso, endIso]
-      ).catch(() => []);
-      const todayExpenses = await localQuery<any>(
-        `SELECT * FROM expenses WHERE spent_at BETWEEN ? AND ? AND deleted_at IS NULL;`,
-        [startIso, endIso]
-      ).catch(() => []);
+      const [todayPayments, todayExpenses] = await Promise.all([
+        localQuery<any>(
+          `SELECT * FROM payments WHERE sale_id IS NULL AND created_at BETWEEN ? AND ?;`,
+          [startIso, endIso]
+        ).catch(() => []),
+        localQuery<any>(
+          `SELECT * FROM expenses WHERE spent_at BETWEEN ? AND ? AND deleted_at IS NULL;`,
+          [startIso, endIso]
+        ).catch(() => []),
+      ]);
 
-      todayPayments.forEach((p: any) => {
-        const raw = Number(p.amount) || 0;
-        const method = (p.mode_code || 'cash') as 'cash' | 'card' | 'online';
-        if (raw >= 0) {
-          totals[method] = Math.round((totals[method] + raw) * 100) / 100;
-          creditReceivedTotal = Math.round((creditReceivedTotal + raw) * 100) / 100;
-        } else {
-          totals[method] = Math.round((totals[method] + raw) * 100) / 100;
-        }
-      });
-
-      todayExpenses.forEach((e: any) => {
-        const amt = Number(e.amount) || 0;
-        const method = (e.payment_mode || 'cash') as 'cash' | 'card' | 'online';
-        totals[method] = Math.round((totals[method] - amt) * 100) / 100;
-      });
+      const totals = computeWalletTotalsFromData(todaySales, todayExpenses, todayPayments);
+      const creditGivenTotal = totals.creditGiven;
+      const creditReceivedTotal = totals.creditReceived;
 
       // 5. Merge
       const finalModes = m.map((mode: any) => ({
@@ -112,7 +66,6 @@ export function WalletStrip({ currency, timezone }: { currency: string, timezone
 
       if (alive) {
         setModes(finalModes);
-        setCreditReceived(creditReceivedTotal);
       }
     };
     load();
@@ -163,7 +116,7 @@ export function WalletStrip({ currency, timezone }: { currency: string, timezone
                 <RealIcon name={iconName} size="xl" />
               </div>
               <span className="text-[13.5px] sm:text-[14px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-none">
-                {mode.id === 'credit' ? `${formatCurrency(mode.creditGiven || 0, currency)}` : formatCurrency(mode.balance, currency)}
+                {formatCurrency(mode.balance, currency)}
               </span>
               <span className="text-[10px] sm:text-[10.5px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight mt-0.5 leading-none">
                 {displayName}

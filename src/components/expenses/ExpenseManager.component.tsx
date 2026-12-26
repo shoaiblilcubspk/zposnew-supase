@@ -118,7 +118,7 @@ export function ExpenseManager() {
                 Expenses
               </h1>
               <p className="text-[11px] text-neutral-500 font-mono tracking-tight mt-0.5">
-                {appExpenses.length} total records
+                {filteredExpenses.length} total records
               </p>
             </div>
           </div>

@@ -63,11 +63,11 @@ export function CheckoutPage({ onClose, onComplete }: CheckoutPageProps) {
         icon={<Check className="h-3.5 w-3.5 shrink-0" />}
         className="md:hidden !h-8 !px-3 !text-[12px]"
       >
-        <span className="truncate">{"SAVE"}</span>
+        <span className="truncate">{finalTotal < 0 ? "REFUND" : "SAVE"}</span>
       </Button>
 
       <div className="hidden sm:flex flex-col items-end">
-        <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider leading-none">{"Net Total"}</p>
+        <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider leading-none">{finalTotal < 0 ? "Net Refund" : "Net Total"}</p>
         <p className="text-base sm:text-lg font-mono font-semibold text-primary dark:text-emerald-400 tabular-nums leading-tight mt-0.5">{formatCurrency(finalTotal, appSettings.currency)}</p>
       </div>
     </div>
@@ -109,7 +109,7 @@ export function CheckoutPage({ onClose, onComplete }: CheckoutPageProps) {
           icon={<Check className="h-4 w-4 sm:h-5 sm:w-5" />}
           className="flex-1 !rounded-full !h-[40px] !py-2.5 !text-[12px] font-bold uppercase tracking-wider active:scale-[0.98] shadow-lg shadow-emerald-500/20 disabled:grayscale transition-all"
         >
-          <span>{"Process Payment"}</span>
+          <span>{finalTotal < 0 ? "Process Refund" : "Process Payment"}</span>
         </Button>
       </div>
     </div>

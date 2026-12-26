@@ -70,7 +70,7 @@ export function calculateCart(input: CartCalculationInput): CartCalculationResul
   const freeGifts: CartItem[] = [];
   let autoPromotionAmount = 0;
 
-  if (checkEligibility) {
+  if (checkEligibility && subtotalAfterItemDiscounts >= 0) {
     discounts.forEach(discount => {
       if (!checkEligibility(discount, cart, selectedCustomer, paymentMethod, subtotal, cardDetails)) return;
       if (discount.isAutoApply === false) return;
@@ -90,16 +90,20 @@ export function calculateCart(input: CartCalculationInput): CartCalculationResul
   }
 
   // Manual bill discount — clamp so a discount can NEVER exceed the
-  // remaining subtotal (prevents a negative sale total / billing leakage).
+  // remaining subtotal. Sign follows the bill (negative on return bills) so
+  // a signed return receipt nets the discount instead of flipping the total.
+  const billDiscountSign = subtotalAfterItemDiscounts < 0 ? -1 : 1;
   const rawBillDiscount = roundTo2(
     billDiscountType === 'percentage'
       ? (subtotalAfterItemDiscounts * (billDiscountValue || 0)) / 100
-      : (billDiscountValue || 0)
+      : (billDiscountValue || 0) * billDiscountSign
   );
-  const billDiscountAmount = Math.max(0, Math.min(rawBillDiscount, subtotalAfterItemDiscounts));
+  const billDiscountAmount = billDiscountSign * Math.max(0, Math.min(Math.abs(rawBillDiscount), Math.abs(subtotalAfterItemDiscounts)));
 
   // Totals
-  const totalDiscount = Math.max(0, Math.min(roundTo2(manualItemDiscountTotal + autoPromotionAmount + billDiscountAmount), subtotal));
+  const totalDiscountSign = subtotal < 0 ? -1 : 1;
+  const rawTotalDiscount = roundTo2(manualItemDiscountTotal + autoPromotionAmount + billDiscountAmount);
+  const totalDiscount = totalDiscountSign * Math.max(0, Math.min(Math.abs(rawTotalDiscount), Math.abs(subtotal)));
   const taxableExtraTotal = roundTo2(extraCharges.filter(c => c.taxable !== false).reduce((s, c) => s + c.amount, 0));
   const nonTaxableExtraTotal = roundTo2(extraCharges.filter(c => c.taxable === false).reduce((s, c) => s + c.amount, 0));
   let taxableBase = roundTo2(subtotal - totalDiscount + taxableExtraTotal);

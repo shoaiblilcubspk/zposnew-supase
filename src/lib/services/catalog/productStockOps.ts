@@ -8,6 +8,7 @@ import { safeRandomUUID } from '../../crypto/uuid';
 import { type AtomicOp } from '../../../data';
 import { buildInventoryLedgerOp, dispatchInventoryTxEvent, type InventoryTxRecord } from '../inventory/inventoryLedgerRepository';
 import { PurchaseRecord } from '../../../types';
+import { getCurrentActor } from '../../auth/actor';
 
 export interface StockAuditBundle {
   ops: AtomicOp[];
@@ -33,13 +34,14 @@ export function buildCreateStockOps(params: {
     supplierName, supplierId, trackInventory, userId, now,
   } = params;
 
+  const actor = getCurrentActor(userId);
   const ops: AtomicOp[] = [];
   let ledgerRec: InventoryTxRecord | null = null;
   let purchaseRec: PurchaseRecord | null = null;
 
   if (trackInventory && initialStock > 0) {
     ledgerRec = {
-      id: `itx_init_${productId}`,
+      id: safeRandomUUID(),
       productId,
       type: 'INITIAL',
       quantity: initialStock,
@@ -47,7 +49,8 @@ export function buildCreateStockOps(params: {
       referenceType: 'AUDIT',
       referenceId: productId,
       deviceId: '',
-      userId,
+      userId: actor.name,
+      actorId: actor.id,
       notes: 'Initial Stock on Create',
       createdAt: now,
     };
@@ -70,7 +73,8 @@ export function buildCreateStockOps(params: {
         total_amount: initialStock * (cost || 0),
         supplier: supplierName || 'Initial Stock',
         supplier_id: supplierId || null,
-        added_by: userId,
+        added_by: actor.name,
+        actor_id: actor.id,
         notes: 'Initial Stock on Create',
         purchased_at: nowIso,
         created_at: nowIso,
@@ -89,7 +93,7 @@ export function buildCreateStockOps(params: {
       totalAmount: initialStock * (cost || 0),
       supplier: supplierName || 'Initial Stock',
       supplierId: supplierId || undefined,
-      addedBy: userId,
+      addedBy: actor.name,
       notes: 'Initial Stock on Create',
       date: new Date(now),
       type: 'Stock IN',
@@ -119,6 +123,7 @@ export function buildUpdateStockOps(params: {
     wasTracked, isTracked, cost, price, supplierName, supplierId, userId, now,
   } = params;
 
+  const actor = getCurrentActor(userId);
   const ops: AtomicOp[] = [];
   let ledgerRec: InventoryTxRecord | null = null;
   let purchaseRec: PurchaseRecord | null = null;
@@ -128,7 +133,7 @@ export function buildUpdateStockOps(params: {
     const diff = wasTracked ? (newStock - existingStock) : newStock;
     if (diff !== 0) {
       ledgerRec = {
-        id: `itx_adj_${productId}_${now}`,
+        id: safeRandomUUID(),
         productId,
         type: diff > 0 ? 'RESTOCK' : 'ADJUSTMENT',
         quantity: diff,
@@ -136,7 +141,8 @@ export function buildUpdateStockOps(params: {
         referenceType: 'ADJUSTMENT',
         referenceId: productId,
         deviceId: '',
-        userId,
+        userId: actor.name,
+        actorId: actor.id,
         notes: diff > 0
           ? `Stock Added via Product Editor (${effectiveOldStock} -> ${newStock})`
           : `Stock Reduced via Product Editor (${effectiveOldStock} -> ${newStock})`,
@@ -161,7 +167,8 @@ export function buildUpdateStockOps(params: {
           total_amount: Math.abs(diff) * (cost || 0),
           supplier: supplierName || (diff > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
           supplier_id: supplierId || null,
-          added_by: userId,
+          added_by: actor.name,
+          actor_id: actor.id,
           notes: diff > 0
             ? `Stock Added via Product Editor (${effectiveOldStock} → ${newStock})`
             : `Stock Reduced via Product Editor (${effectiveOldStock} → ${newStock})`,
@@ -182,7 +189,7 @@ export function buildUpdateStockOps(params: {
         totalAmount: Math.abs(diff) * (cost || 0),
         supplier: supplierName || (diff > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
         supplierId: supplierId || undefined,
-        addedBy: userId,
+        addedBy: actor.name,
         notes: diff > 0
           ? `Stock Added via Product Editor (${effectiveOldStock} → ${newStock})`
           : `Stock Reduced via Product Editor (${effectiveOldStock} → ${newStock})`,

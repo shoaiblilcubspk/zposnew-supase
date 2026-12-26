@@ -1,6 +1,6 @@
 import { useCustomersStore, useExpensesStore, useInventoryStore, usePaymentsStore, useProductsStore, useSalesStore, useSettingsStore, useUsersStore } from '../../stores';
 import { useState, useMemo } from 'react';
-import { getEffectiveTotal } from '../../lib/reportsUtils';
+import { getEffectiveTotal, getNetRevenue } from '../../lib/reportsUtils';
 import { useReportFilters } from './hooks/useReportFilters';
 import { useSalesStats } from './hooks/useSalesStats';
 import { useExpenseStats } from './hooks/useExpenseStats';
@@ -11,7 +11,7 @@ import { sonner } from '../../lib/sonner';
 import { salesService } from '../../lib/services';
 import { EXPENSE_CATEGORIES } from '../../types';
 
-export { getItemCOGS, getEffectiveTotal, netItemQty, getItemRevenue, isDraftSale } from '../../lib/reportsUtils';
+export { getItemCOGS, getEffectiveTotal, getNetRevenue, netItemQty, getItemRevenue, isDraftSale } from '../../lib/reportsUtils';
 
 export function useReportsData(subTab: string | undefined) {
   const appCurrentUser = useUsersStore(s => s.currentUser);
@@ -94,9 +94,7 @@ export function useReportsData(subTab: string | undefined) {
     return ['All', ...Array.from(methods).sort()];
   }, [reportSales, reportExpenses, appSettings]);
 
-  const totalRevenue = filteredSales.reduce((sum, s) => {
-    const eff = getEffectiveTotal(s); const tax = Number(s.taxAmount) || 0; return sum + (eff - tax);
-  }, 0);
+  const totalRevenue = filteredSales.reduce((sum, s) => sum + getNetRevenue(s), 0);
   const totalTransactions = filteredSales.filter(s => s.status === 'completed' || s.status === 'partially_refunded').length;
   const averageTransaction = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
   

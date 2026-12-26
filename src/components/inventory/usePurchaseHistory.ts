@@ -4,6 +4,7 @@ import { Product, PurchaseRecord } from '../../types';
 import { purchaseRecordsService, suppliersService } from '../../lib/services';
 import { sonner } from '../../lib/sonner';
 import { computeDateBoundaries, filterPurchaseRecords, buildExportRows } from './purchaseHistoryUtils';
+import { getCurrentActor } from '../../lib/auth/actor';
 
 export function usePurchaseHistory() {
   const appInventoryPurchasesPage = useUiStore(s => s.inventoryPurchasesPage);
@@ -130,7 +131,7 @@ export function usePurchaseHistory() {
         costPrice,
         retailPrice,
         totalAmount: quantity * costPrice,
-        addedBy: appCurrentUser?.name || appCurrentUser?.username || 'System',
+        addedBy: getCurrentActor(appCurrentUser?.name || appCurrentUser?.username).name,
         date: new Date(formData.date!).toISOString()
       } as PurchaseRecord;
 

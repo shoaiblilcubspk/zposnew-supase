@@ -6,6 +6,7 @@
 import { VariantStockHistory } from '../../types';
 import { localQuery, insertRow } from '../../data';
 import { safeRandomUUID } from '../crypto/uuid';
+import { getCurrentActor } from '../auth/actor';
 
 function mapRow(r: any): VariantStockHistory {
   return {
@@ -41,6 +42,7 @@ export const variantStockHistoryService = {
 
   async create(entry: Omit<VariantStockHistory, 'id' | 'createdAt'>): Promise<VariantStockHistory> {
     const id = safeRandomUUID();
+    const actor = getCurrentActor(entry.cashierName);
     await insertRow('variant_stock_history', {
       id,
       product_id: entry.productId,
@@ -51,7 +53,8 @@ export const variantStockHistoryService = {
       reference_id: entry.referenceId || null,
       note: entry.note || null,
       balance_after: entry.balanceAfter ?? null,
-      cashier_name: entry.cashierName || null,
+      cashier_name: entry.cashierName || actor.name,
+      cashier_id: actor.id || null,
     });
     return { ...entry, id, createdAt: new Date() } as VariantStockHistory;
   },

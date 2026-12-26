@@ -10,6 +10,7 @@
 import { localQuery, localQueryOne, softDeleteRow, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { Product, PurchaseRecord } from '../../../types';
 import { safeRandomUUID } from '../../crypto/uuid';
+import { getCurrentActor } from '../../auth/actor';
 import { resolveCategoryOp, resolveSupplierOp } from './catalogResolvers';
 import { mapSqliteProduct, serializeProductColumns } from './productMapper';
 import { resolveImageRecord, deleteOrphanImage, isImageHash } from '../../media/localImageStore';
@@ -39,9 +40,11 @@ export async function getProductById(id: string): Promise<Product | null> {
 
 export async function createProduct(
   product: Omit<Product, 'id'>,
-  userId: string = 'system',
+  userId?: string,
   operationId?: string
 ): Promise<Product> {
+  const actor = getCurrentActor(userId);
+  const actorName = actor.name;
   // Friendly duplicate guards run BEFORE any write (§1.5 — clear error, zero partial state).
   const existing = await localQueryOne<{ id: string; name: string; sku: string | null; stock: number }>(
     `SELECT id, name, sku, stock FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND active = 1;`,
@@ -133,7 +136,7 @@ export async function createProduct(
     supplierName: sup.created?.name || product.supplier,
     supplierId: sup.id,
     trackInventory: Boolean(product.trackInventory),
-    userId,
+    userId: actorName,
     now,
   });
   ops.push(...stockBundle.ops);
@@ -174,11 +177,13 @@ export async function createProduct(
 export async function updateProduct(
   id: string,
   updates: Partial<Product>,
-  userId: string = 'system',
+  userId?: string,
   operationId?: string
 ): Promise<Product> {
   const existing = await getProductById(id);
   if (!existing) throw new Error(`Product ${id} not found.`);
+  const actor = getCurrentActor(userId);
+  const actorName = actor.name;
 
   const now = Date.now();
   const operation_id = operationId ?? newOperationId();
@@ -267,7 +272,7 @@ export async function updateProduct(
   let baselineRec: InventoryTxRecord | null = null;
   if (wasTracked && !hasLedger && cachedStock !== 0) {
     baselineRec = {
-      id: `itx_baseline_${id}`,
+      id: safeRandomUUID(),
       productId: id,
       type: 'INITIAL',
       quantity: cachedStock,
@@ -275,7 +280,8 @@ export async function updateProduct(
       referenceType: 'AUDIT',
       referenceId: id,
       deviceId: '',
-      userId,
+      userId: actorName,
+      actorId: actor.id,
       notes: 'Initial inventory baseline (ledger seed)',
       createdAt: now - 1,
     };
@@ -294,7 +300,7 @@ export async function updateProduct(
     price: merged.price || 0,
     supplierName: sup.created?.name || merged.supplier,
     supplierId: sup.id,
-    userId,
+    userId: actorName,
     now,
   });
   ops.push(...stockBundle.ops);
@@ -325,7 +331,8 @@ export async function updateProduct(
         reference_id: 'MANUAL_EDIT',
         note: `Direct Variant Stock Edit (${oldVStock} -> ${newVStock})`,
         balance_after: newVStock,
-        cashier_name: userId || 'System',
+        cashier_name: actorName,
+        cashier_id: actor.id,
       },
     });
     const purchaseId = safeRandomUUID();
@@ -345,7 +352,8 @@ export async function updateProduct(
         retail_price: Number(nv.price) || Number(merged.price) || 0,
         total_amount: Math.abs(diff) * (Number(nv.cost) || Number(merged.cost) || 0),
         supplier: merged.supplier || (diff > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
-        added_by: userId,
+        added_by: actorName,
+        actor_id: actor.id,
         notes: `Direct Variant Stock Edit (${oldVStock} -> ${newVStock})`,
         purchased_at: nowIso,
         created_at: nowIso,
@@ -364,7 +372,7 @@ export async function updateProduct(
       retailPrice: Number(nv.price) || Number(merged.price) || 0,
       totalAmount: Math.abs(diff) * (Number(nv.cost) || Number(merged.cost) || 0),
       supplier: merged.supplier || (diff > 0 ? 'Direct Stock In' : 'Manual Adjustment'),
-      addedBy: userId,
+      addedBy: actorName,
       notes: `Direct Variant Stock Edit (${oldVStock} -> ${newVStock})`,
       date: new Date(now),
       type: recordType as any,
@@ -417,7 +425,7 @@ export async function updateProduct(
   return { ...merged, id, stock: newStock, updatedAt: new Date(now) };
 }
 
-export async function deleteProduct(id: string, _userId: string = 'system'): Promise<void> {
+export async function deleteProduct(id: string, _userId?: string): Promise<void> {
   await softDeleteRow('products', id, 'active');
 }
 

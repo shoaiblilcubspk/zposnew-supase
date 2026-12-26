@@ -144,7 +144,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS inventory_ledger (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
     product_id TEXT NOT NULL, variant_id TEXT, type TEXT NOT NULL, quantity REAL NOT NULL,
-    reference_type TEXT NOT NULL, reference_id TEXT, device_id TEXT, user_id TEXT, notes TEXT,
+    reference_type TEXT NOT NULL, reference_id TEXT, device_id TEXT, user_id TEXT, actor_id TEXT, notes TEXT,
     created_at TEXT NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_inv_ledger_product ON inventory_ledger(product_id);`,
@@ -161,12 +161,12 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   // ---- sales / sale_items / sale_voids / sale_refunds ----
   `CREATE TABLE IF NOT EXISTS sales (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, invoice_number TEXT UNIQUE NOT NULL,
-    device_id TEXT, customer_id TEXT, customer_name TEXT, user_id TEXT, salesman_id TEXT, salesman_name TEXT,
+    device_id TEXT, customer_id TEXT, customer_name TEXT, user_id TEXT, created_by_id TEXT, salesman_id TEXT, salesman_name TEXT,
     subtotal REAL NOT NULL DEFAULT 0, discount_amount REAL NOT NULL DEFAULT 0, tax_amount REAL NOT NULL DEFAULT 0,
     extra_charges REAL NOT NULL DEFAULT 0, total_amount REAL NOT NULL DEFAULT 0, tendered_amount REAL NOT NULL DEFAULT 0,
     change_amount REAL NOT NULL DEFAULT 0, payment_method TEXT NOT NULL DEFAULT 'cash', status TEXT NOT NULL DEFAULT 'completed',
     refunded_amount REAL NOT NULL DEFAULT 0, sale_type TEXT NOT NULL DEFAULT 'retail', notes TEXT,
-    sold_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    sold_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
   );`,
   `CREATE INDEX IF NOT EXISTS idx_sales_sold_at ON sales(sold_at);`,
   `CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);`,
@@ -179,11 +179,11 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);`,
   `CREATE TABLE IF NOT EXISTS sale_voids (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, sale_id TEXT NOT NULL,
-    reason TEXT, voided_by TEXT, device_id TEXT, created_at TEXT NOT NULL
+    reason TEXT, voided_by TEXT, voided_by_id TEXT, device_id TEXT, created_at TEXT NOT NULL
   );`,
   `CREATE TABLE IF NOT EXISTS sale_refunds (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, sale_id TEXT NOT NULL,
-    amount REAL NOT NULL, reason TEXT, refunded_by TEXT, device_id TEXT, items_json TEXT, created_at TEXT NOT NULL
+    amount REAL NOT NULL, reason TEXT, refunded_by TEXT, refunded_by_id TEXT, device_id TEXT, items_json TEXT, created_at TEXT NOT NULL
   );`,
 
   // ---- payment_modes / payments ----
@@ -193,7 +193,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   );`,
   `CREATE TABLE IF NOT EXISTS payments (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, sale_id TEXT, mode_code TEXT NOT NULL,
-    amount REAL NOT NULL, reference TEXT, device_id TEXT, user_id TEXT, created_at TEXT NOT NULL
+    amount REAL NOT NULL, reference TEXT, device_id TEXT, user_id TEXT, actor_id TEXT, created_at TEXT NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_payments_sale ON payments(sale_id);`,
 
@@ -206,7 +206,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);`,
   `CREATE TABLE IF NOT EXISTS customer_ledger (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, customer_id TEXT NOT NULL, type TEXT NOT NULL,
-    amount REAL NOT NULL, sale_id TEXT, payment_mode TEXT, notes TEXT, device_id TEXT, user_id TEXT, created_at TEXT NOT NULL
+    amount REAL NOT NULL, sale_id TEXT, payment_mode TEXT, notes TEXT, device_id TEXT, user_id TEXT, actor_id TEXT, created_at TEXT NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_customer_ledger_cust ON customer_ledger(customer_id);`,
 
@@ -217,7 +217,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   );`,
   `CREATE TABLE IF NOT EXISTS expenses (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, title TEXT NOT NULL, category TEXT NOT NULL, amount REAL NOT NULL,
-    payment_mode TEXT, store_type TEXT DEFAULT 'retail', notes TEXT, user_id TEXT, device_id TEXT, spent_at TEXT NOT NULL,
+    payment_mode TEXT, store_type TEXT DEFAULT 'retail', notes TEXT, user_id TEXT, actor_id TEXT, device_id TEXT, spent_at TEXT NOT NULL,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
   );`,
 
@@ -227,7 +227,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
     type TEXT NOT NULL DEFAULT 'Stock IN', product_id TEXT, product_name TEXT NOT NULL DEFAULT '',
     sku TEXT, variant_id TEXT, variant_label TEXT, quantity REAL NOT NULL DEFAULT 0,
     cost_price REAL NOT NULL DEFAULT 0, retail_price REAL, total_amount REAL NOT NULL DEFAULT 0,
-    supplier TEXT, supplier_id TEXT, added_by TEXT, notes TEXT,
+    supplier TEXT, supplier_id TEXT, added_by TEXT, actor_id TEXT, reference_id TEXT, notes TEXT,
     purchased_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
   );`,
   `CREATE INDEX IF NOT EXISTS idx_purchase_records_product ON purchase_records(product_id);`,
@@ -246,7 +246,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
     product_id TEXT NOT NULL, variant_id TEXT, variant_label TEXT, change_qty REAL NOT NULL DEFAULT 0,
     type TEXT NOT NULL DEFAULT 'adjustment', reference_id TEXT, note TEXT, balance_after REAL,
-    cashier_name TEXT, created_at TEXT NOT NULL
+    cashier_name TEXT, cashier_id TEXT, created_at TEXT NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_variant_stock_history_product ON variant_stock_history(product_id);`,
 
@@ -254,14 +254,14 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS price_history (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
     product_id TEXT NOT NULL, old_price REAL, new_price REAL, old_cost REAL, new_cost REAL,
-    changed_by TEXT, note TEXT, created_at TEXT NOT NULL
+    changed_by TEXT, actor_id TEXT, note TEXT, created_at TEXT NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_price_history_product ON price_history(product_id);`,
 
   // ---- sale_audit_log (append-only) ----
   `CREATE TABLE IF NOT EXISTS sale_audit_log (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
-    sale_id TEXT, invoice_number TEXT, action TEXT NOT NULL, performed_by_name TEXT,
+    sale_id TEXT, invoice_number TEXT, action TEXT NOT NULL, performed_by_name TEXT, performed_by_id TEXT,
     performed_by_role TEXT, device_id TEXT, note TEXT, meta TEXT, created_at TEXT NOT NULL
   );`,
 
@@ -389,6 +389,19 @@ export const LOCAL_SCHEMA_MIGRATIONS: string[] = [
   `UPDATE store_settings SET store_phone = REPLACE(store_phone, '.0', '') WHERE store_phone LIKE '%.0'`,
   `UPDATE store_settings SET store_phone = '0' || store_phone WHERE length(store_phone) = 10 AND store_phone LIKE '3%'`,
   `ALTER TABLE products ADD COLUMN topping_ids_json TEXT`,
+  `ALTER TABLE sales ADD COLUMN deleted_at TEXT`,
+  `ALTER TABLE sales ADD COLUMN created_by_id TEXT`,
+  `ALTER TABLE sale_voids ADD COLUMN voided_by_id TEXT`,
+  `ALTER TABLE sale_refunds ADD COLUMN refunded_by_id TEXT`,
+  `ALTER TABLE sale_audit_log ADD COLUMN performed_by_id TEXT`,
+  `ALTER TABLE inventory_ledger ADD COLUMN actor_id TEXT`,
+  `ALTER TABLE payments ADD COLUMN actor_id TEXT`,
+  `ALTER TABLE customer_ledger ADD COLUMN actor_id TEXT`,
+  `ALTER TABLE expenses ADD COLUMN actor_id TEXT`,
+  `ALTER TABLE purchase_records ADD COLUMN actor_id TEXT`,
+  `ALTER TABLE purchase_records ADD COLUMN reference_id TEXT`,
+  `ALTER TABLE price_history ADD COLUMN actor_id TEXT`,
+  `ALTER TABLE variant_stock_history ADD COLUMN cashier_id TEXT`,
 ];
 
 /** All synced table names (used by the pull side of the sync engine). */

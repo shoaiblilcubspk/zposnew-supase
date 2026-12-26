@@ -6,6 +6,8 @@
 
 import { PurchaseRecord } from '../../types';
 import { localQuery, localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../data';
+import { safeRandomUUID } from '../crypto/uuid';
+import { getCurrentActor } from '../auth/actor';
 import { commitStockMovement } from './inventory/stockMovementCommit';
 import {
   buildInventoryLedgerOp, dispatchInventoryTxEvent, type InventoryTxRecord,
@@ -26,7 +28,7 @@ function mapRow(r: any): PurchaseRecord {
     totalAmount: Number(r.total_amount) || 0,
     supplier: r.supplier || 'Direct',
     date: r.purchased_at ? new Date(r.purchased_at) : new Date(),
-    addedBy: r.added_by || 'system',
+    addedBy: r.added_by || '—',
     notes: r.notes || '',
     createdAt: r.created_at ? new Date(r.created_at) : undefined,
     updatedAt: r.updated_at ? new Date(r.updated_at) : undefined,
@@ -40,6 +42,7 @@ export const purchaseRecordsService = {
   },
 
   async create(record: Omit<PurchaseRecord, 'id'>, supplierBillData?: any): Promise<PurchaseRecord> {
+    const actor = getCurrentActor(record.addedBy);
     return commitStockMovement({
       productId: record.productId || '',
       productName: record.productName,
@@ -52,7 +55,7 @@ export const purchaseRecordsService = {
       supplier: record.supplier,
       supplierId: supplierBillData?.supplierId,
       notes: record.notes,
-      userId: record.addedBy,
+      userId: actor.name,
       date: record.date,
       recordAsSupplierBill: Boolean(supplierBillData),
     });
@@ -71,6 +74,7 @@ export const purchaseRecordsService = {
     const ops: AtomicOp[] = [];
     let ledgerRec: InventoryTxRecord | null = null;
     const now = Date.now();
+    const actor = getCurrentActor();
 
     if (record.product_id) {
       const prod = await localQueryOne<{ track_inventory: number; is_service: number }>(
@@ -84,7 +88,7 @@ export const purchaseRecordsService = {
         );
         const existingSum = balRow ? Number(balRow.bal) : 0;
         ledgerRec = {
-          id: `itx_purge_${id}`,
+          id: safeRandomUUID(),
           productId: record.product_id,
           variantId: record.variant_id || undefined,
           type: 'ADJUSTMENT',
@@ -92,7 +96,8 @@ export const purchaseRecordsService = {
           referenceType: 'ADJUSTMENT',
           referenceId: id,
           deviceId: '',
-          userId: 'system',
+          userId: actor.name,
+          actorId: actor.id,
           notes: `Reversal of purchase ${id}`,
           createdAt: now,
         };

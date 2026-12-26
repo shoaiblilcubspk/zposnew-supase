@@ -53,16 +53,16 @@ export function OrderSummary({
           <span className={TYPOGRAPHY.sublabel}>{"Subtotal"}</span>
           <span className={TYPOGRAPHY.money}>{formatCurrency(subtotal - totalDiscount, currency)}</span>
         </div>
-        {showDiscount && totalDiscount > 0 && (
+        {showDiscount && Math.abs(totalDiscount) > 0 && (
           <div className="flex justify-between items-center">
             <span className="text-[11.5px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1.5"><GiftIcon size="sm" />{"Discount"}</span>
-            <span className={TYPOGRAPHY.moneyRed}>-{formatCurrency(totalDiscount, currency)}</span>
+            <span className={TYPOGRAPHY.moneyRed}>-{formatCurrency(Math.abs(totalDiscount), currency)}</span>
           </div>
         )}
-        {taxAmount > 0 && (
+        {Math.abs(taxAmount) > 0 && (
           <div className="flex justify-between items-center">
             <span className={TYPOGRAPHY.sublabel}>{"Tax"}</span>
-            <span className={TYPOGRAPHY.money}>+{formatCurrency(taxAmount, currency)}</span>
+            <span className={TYPOGRAPHY.money}>{taxAmount > 0 ? '+' : ''}{formatCurrency(taxAmount, currency)}</span>
           </div>
         )}
       </div>
@@ -72,7 +72,7 @@ export function OrderSummary({
         <div className="p-4 rounded-xl bg-primary text-white border border-primary shadow-sm relative overflow-hidden">
           <div className="relative z-10 flex items-center justify-between">
             <div>
-              <p className="text-[11.5px] font-semibold uppercase tracking-wider text-emerald-100">{"Net Payable"}</p>
+              <p className="text-[11.5px] font-semibold uppercase tracking-wider text-emerald-100">{finalTotal < 0 ? "Net Refund" : "Net Payable"}</p>
               <h3 className="text-3xl font-bold font-sans tabular-nums text-white tracking-tight leading-none mt-1.5">{formatCurrency(finalTotal, currency)}</h3>
             </div>
             <div className="px-2.5 py-1 rounded-lg bg-white/20 border border-white/20">

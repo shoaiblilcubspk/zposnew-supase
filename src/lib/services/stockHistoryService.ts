@@ -5,6 +5,7 @@
 
 import { StockHistory } from '../../types';
 import { localQuery, insertRow } from '../../data';
+import { getCurrentActor } from '../auth/actor';
 
 function mapRow(r: any): StockHistory {
   return {
@@ -31,6 +32,7 @@ export const stockHistoryService = {
     return this.getAll();
   },
   async create(entry: Omit<StockHistory, 'id' | 'createdAt'>): Promise<void> {
+    const actor = getCurrentActor(entry.cashierName);
     await insertRow('stock_history', {
       product_id: entry.productId,
       change_qty: Number(entry.changeQty) || 0,
@@ -38,8 +40,8 @@ export const stockHistoryService = {
       reference_id: entry.referenceId || null,
       note: entry.note || null,
       balance_after: entry.balanceAfter ?? null,
-      cashier_id: entry.cashierId || null,
-      cashier_name: entry.cashierName || null,
+      cashier_id: entry.cashierId || actor.id,
+      cashier_name: entry.cashierName || actor.name,
       was_oversold: entry.wasOversold ? 1 : 0,
     });
   },

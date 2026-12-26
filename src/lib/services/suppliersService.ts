@@ -4,6 +4,7 @@
  */
 
 import { Supplier, SupplierTransaction } from '../../types';
+import { getCurrentActor } from '../auth/actor';
 import {
   getAllSuppliers,
   getSupplierById,
@@ -53,7 +54,7 @@ export const suppliersService = {
     const note = params.note || params.notes || '';
     const referenceId = params.referenceId || params.billId || params.id;
     const date = params.date;
-    const userId = params.userId || params.overrideBy || 'system';
+    const userId = params.userId || params.overrideBy || getCurrentActor().name;
     return recordSupplierBill({ supplierId, amount, note, referenceId, date, userId });
   },
 
@@ -63,7 +64,7 @@ export const suppliersService = {
     const paymentMode = params.paymentMode || params.payment_type || params.paymentMethod || 'cash';
     const note = params.note || params.notes || '';
     const referenceId = params.referenceId || params.expenseId || params.id;
-    const userId = params.userId || params.overrideBy || 'system';
+    const userId = params.userId || params.overrideBy || getCurrentActor().name;
     return recordSupplierPayment({ supplierId, amount, paymentMode, note, referenceId, userId });
   },
 
@@ -95,7 +96,7 @@ export const suppliersService = {
       amount: updates.amount !== undefined ? Number(updates.amount) : Number(record.total_amount) || 0,
       note: updates.note !== undefined ? updates.note : record.notes,
       date: updates.date || (record.purchased_at ? new Date(record.purchased_at) : new Date()),
-      userId: updates.userId || 'system',
+      userId: updates.userId || getCurrentActor().name,
     });
   },
 };

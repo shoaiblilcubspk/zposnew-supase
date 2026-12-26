@@ -6,6 +6,7 @@ import { sonner } from '../../../lib/sonner';
 import { useAuth } from '../../../context/AuthContext';
 import { useInvoiceGeneration } from '../../../hooks/useInvoice';
 import { useActionGuard } from '../../../hooks/useActionGuard';
+import { getCurrentActor } from '../../../lib/auth/actor';
 
 interface UseCheckoutPaymentProps {
   appSettings: any;
@@ -109,20 +110,25 @@ export function useCheckoutPayment({
       }
 
       // ── Payment validations (fail BEFORE any write) ──────────────────────────
+      // Payment inputs stay positive magnitudes (cashier enters the refunded/received amount);
+      // the sale total is signed negative on returns, so compare against its magnitude.
+      const billMagnitude = Math.abs(finalTotal);
       if (paymentMethod === 'split') {
         const a = parseFloat(splitAmountA) || 0;
         const b = parseFloat(splitAmountB) || 0;
         if (!(a > 0) || !(b > 0)) {
           throw new Error('Both split payment amounts must be greater than zero.');
         }
-        if (Math.abs((a + b) - finalTotal) > 0.01) {
-          throw new Error(`Split payment total (${(a + b).toFixed(2)}) must equal the bill total (${finalTotal.toFixed(2)}).`);
+        if (Math.abs((a + b) - billMagnitude) > 0.01) {
+          throw new Error(`Split payment total (${(a + b).toFixed(2)}) must equal the bill total (${billMagnitude.toFixed(2)}).`);
         }
       }
       if (paymentMethod === 'cash') {
         const paid = parseFloat(amountPaid) || 0;
-        if (paid + 0.001 < finalTotal) {
-          throw new Error('Cash received is less than the bill total.');
+        if (paid + 0.001 < billMagnitude) {
+          throw new Error(finalTotal < 0
+            ? 'Cash refund is less than the return total.'
+            : 'Cash received is less than the bill total.');
         }
       }
       if (paymentMethod === 'credit') {
@@ -143,12 +149,12 @@ export function useCheckoutPayment({
         }
       }
 
-      // ── Stock ceiling (aggregated per product, including add-on quantities) ──
+      // ── Stock ceiling (signed per product: sales consume, returns restore) ──
       if (!appSettings.allowNegativeStock) {
         const liveById = new Map(appProducts.map(p => [p.id, p]));
         const needed = new Map<string, { qty: number; name: string }>();
         const track = (prodId: string, qty: number, name: string) => {
-          if (!prodId || !(qty > 0)) return;
+          if (!prodId || !Number.isFinite(qty) || qty === 0) return;
           const live = liveById.get(prodId);
           if (live && (live.trackInventory === false || live.isService)) return;
           const cur = needed.get(prodId) || { qty: 0, name };
@@ -158,11 +164,11 @@ export function useCheckoutPayment({
         for (const item of checkoutCartItems) {
           const prod = item.product || {};
           const pid = prod.id || item.productId;
-          const qty = Math.abs(Number(item.quantity) || 0);
-          track(pid, qty, prod.name || item.name || 'Item');
+          const signedQty = Number(item.quantity) || 0;
+          track(pid, signedQty, prod.name || item.name || 'Item');
           for (const a of (item.addonItems || [])) {
             const aid = a.addon?.addonProductId || a.addon?.id || a.productId;
-            const aQty = (Number(a.quantity) || 0) * qty;
+            const aQty = (Number(a.quantity) || 0) * signedQty;
             track(aid, aQty, a.addon?.name || a.name || prod.name || 'Add-on');
           }
         }
@@ -170,7 +176,8 @@ export function useCheckoutPayment({
           const live = liveById.get(pid);
           const avail = live ? Number(live.stock) || 0 : undefined;
           if (avail === undefined) continue;
-          if (info.qty > avail + 1e-9) {
+          // Only a net stock consumption can exceed availability; a return increases stock.
+          if (info.qty > 0 && info.qty > avail + 1e-9) {
             throw new Error(`Cannot save: ${info.name} has only ${avail} in stock but cart needs ${info.qty}.`);
           }
         }
@@ -181,6 +188,15 @@ export function useCheckoutPayment({
         : undefined;
 
       const invoiceNumber = await generateInvoice();
+      const rawPaid = parseFloat(amountPaid) || 0;
+      const isReturnBill = finalTotal < 0;
+      const signedTender = rawPaid ? (isReturnBill ? -Math.abs(rawPaid) : Math.abs(rawPaid)) : undefined;
+      // Split inputs are magnitudes in the UI; persisted payments carry the sale's sign
+      // (negative on a return receipt => wallet OUT). Validated by saleSignUtils in the service.
+      const signedSplitAmount = (raw: string) => {
+        const magnitude = Math.abs(parseFloat(raw) || 0);
+        return isReturnBill ? -magnitude : magnitude;
+      };
       const sale: Sale = {
         id: generateId(), invoiceNumber,
         customerId: appSelectedCustomer?.id,
@@ -193,7 +209,7 @@ export function useCheckoutPayment({
         paymentMethod: paymentMethod as any,
         cardDetails: undefined,
         status: 'completed',
-        cashier: profile?.name || user?.user_metadata?.full_name || user?.email || 'Unknown',
+        cashier: profile?.name || getCurrentActor().name,
         cashierRole: (profile?.role as string) || 'cashier',
         salesmanId: salesmanId || undefined,
         salesmanName: selectedSalesman,
@@ -201,15 +217,15 @@ export function useCheckoutPayment({
         notes: saleNotes,
         appliedDiscounts,
         freeGifts: freeGifts.length > 0 ? freeGifts : undefined,
-        receivedAmount: paymentMethod === 'cash' ? parseFloat(amountPaid) || undefined
+        receivedAmount: paymentMethod === 'cash' ? signedTender
           : paymentMethod === 'split' ? finalTotal
             : undefined,
         changeAmount: paymentMethod === 'cash' ? change || undefined
           : paymentMethod === 'split' ? 0
             : undefined,
         splitPayments: paymentMethod === 'split' ? [
-          { method: splitMethodA, amount: parseFloat(splitAmountA) || 0 },
-          { method: splitMethodB, amount: parseFloat(splitAmountB) || 0 },
+          { method: splitMethodA, amount: signedSplitAmount(splitAmountA) },
+          { method: splitMethodB, amount: signedSplitAmount(splitAmountB) },
         ] : undefined,
         saleType: (editingSale?.saleType as any) || saleType,
         saleDate: new Date().toLocaleDateString('en-CA'),
@@ -231,7 +247,7 @@ export function useCheckoutPayment({
         sale.id = editNewIdRef.current.newId;
         sale.editedFromInvoice = (editingSale as any)?.invoiceNumber ?? undefined;
         try {
-          savedSale = await salesService.editSaleAtomic(editingSale, sale, profile?.name || 'Admin');
+          savedSale = await salesService.editSaleAtomic(editingSale, sale, getCurrentActor().name);
           useSalesStore.getState().deleteSale(oldSaleId);
         } catch (error) {
           console.error('BILL EDIT FAILED', error);

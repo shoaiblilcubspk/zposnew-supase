@@ -4,6 +4,7 @@
  */
 
 import { Expense } from '../../types';
+import { getCurrentActor } from '../auth/actor';
 import {
   getAllExpenses,
   getExpenseById,
@@ -23,11 +24,13 @@ export const expensesService = {
   },
 
   async create(expense: Omit<Expense, 'id'>): Promise<Expense> {
-    return createExpense(expense, (expense as any).addedBy || 'system');
+    const actor = getCurrentActor((expense as any).addedBy);
+    return createExpense(expense, actor.name, actor.id);
   },
 
   async update(id: string, updates: Partial<Expense>): Promise<Expense> {
-    return updateExpense(id, updates, (updates as any).addedBy || 'system');
+    const actor = getCurrentActor((updates as any).addedBy);
+    return updateExpense(id, updates, actor.name, actor.id);
   },
 
   async delete(id: string): Promise<void> {

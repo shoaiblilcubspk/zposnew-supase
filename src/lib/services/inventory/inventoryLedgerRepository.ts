@@ -28,6 +28,7 @@ export interface InventoryTxRecord {
   referenceId: string;
   deviceId: string;
   userId: string;
+  actorId?: string | null;
   notes?: string;
   createdAt: number;
 }
@@ -43,6 +44,7 @@ export function buildInventoryLedgerRow(txRecord: InventoryTxRecord): Record<str
     reference_id: txRecord.referenceId || null,
     device_id: txRecord.deviceId || null,
     user_id: txRecord.userId || null,
+    actor_id: txRecord.actorId || null,
     notes: txRecord.notes || null,
     created_at: txRecord.createdAt ? new Date(txRecord.createdAt).toISOString() : new Date().toISOString(),
   };
@@ -80,6 +82,7 @@ function mapRow(r: any, balanceAfter?: number): InventoryTxRecord {
     referenceId: r.reference_id,
     deviceId: r.device_id,
     userId: r.user_id,
+    actorId: r.actor_id || undefined,
     notes: r.notes || undefined,
     createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
   };

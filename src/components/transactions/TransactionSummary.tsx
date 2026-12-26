@@ -27,10 +27,10 @@ export function TransactionSummary({ transaction, appSettings, showDiscount }: T
               {transaction.paymentMethod === 'split' ? 'Split Payment' : (transaction.paymentMethod?.toUpperCase() || 'CASH')}
             </strong>
           </span>
-          {transaction.receivedAmount != null && transaction.receivedAmount > 0 && (
+          {transaction.receivedAmount != null && Math.abs(Number(transaction.receivedAmount)) > 0 && (
             <div className="flex items-center gap-3 text-[11px] font-mono text-neutral-600 dark:text-neutral-400">
               <span>
-                Tendered: <strong className="text-neutral-900 dark:text-white font-bold tabular-nums">{formatCurrency(transaction.receivedAmount, appSettings.currency)}</strong>
+                {Number(transaction.receivedAmount) < 0 ? 'Refunded:' : 'Tendered:'} <strong className="text-neutral-900 dark:text-white font-bold tabular-nums">{formatCurrency(Math.abs(Number(transaction.receivedAmount)), appSettings.currency)}</strong>
               </span>
               {transaction.changeAmount != null && transaction.changeAmount > 0 && (
                 <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
@@ -50,7 +50,7 @@ export function TransactionSummary({ transaction, appSettings, showDiscount }: T
             {transaction.splitPayments && transaction.splitPayments.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {transaction.splitPayments
-                  .filter((p: any) => Number(p.amount) > 0)
+                  .filter((p: any) => Number(p.amount) !== 0)
                   .map((p: any, i: number) => {
                     const rawMethod = String(p.method || 'wallet');
                     const displayName = rawMethod.toUpperCase() === 'SPLIT' 

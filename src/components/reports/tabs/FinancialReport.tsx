@@ -215,7 +215,7 @@ export function FinancialReport({
             <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400 block">
               Net Profit (Final)
             </span>
-            <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-primary tracking-tight">
+            <span className={`text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight ${netProfit >= 0 ? 'text-primary' : 'text-rose-500'}`}>
               {formatCurrency(netProfit, currency)}
             </span>
           </div>

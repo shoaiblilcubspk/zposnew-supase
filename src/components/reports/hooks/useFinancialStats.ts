@@ -35,9 +35,9 @@ export function useFinancialStats(filteredSales: any[], filteredExpenses: any[],
               (p.method === method || p.paymentType === method || p.paymentMode === method))
             .reduce((a, x) => a + Number(x.amount || 0), 0);
 
-      const net = method === 'credit'
-        ? sales  // Credit wallet expected = total credit given (pending debt)
-        : sales + customerPayments - refunds - expenses;
+      // Credit wallet = outstanding credit given (sales − credit refunds). Cash/card/online =
+      // net sales + customer repayments − refunds − expenses (one formula for every view).
+      const net = sales + customerPayments - refunds - expenses;
 
       return { method, sales, expenses, refunds, customerPayments, net, retailSales, wholesaleSales };
     });

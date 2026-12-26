@@ -9,6 +9,7 @@
 
 import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { safeRandomUUID } from '../../crypto/uuid';
+import { getCurrentActor } from '../../auth/actor';
 import { buildInventoryLedgerOp, dispatchInventoryTxEvent, type InventoryTxRecord } from './inventoryLedgerRepository';
 import { PurchaseRecord } from '../../../types';
 
@@ -49,7 +50,9 @@ async function addInputOps(
   supplierDelta: Map<string, number>,
   now: number
 ): Promise<{ record: PurchaseRecord; ledgerRec: InventoryTxRecord }> {
-  const userId = input.userId || 'system';
+  const actor = getCurrentActor(input.userId);
+  const userId = actor.name;
+  const actorId = actor.id;
   const id = safeRandomUUID();
   const delta = Number(input.quantity) || 0;
   const cost = Number(input.costPrice) || 0;
@@ -78,7 +81,7 @@ async function addInputOps(
     // already had ledger rows, cancel them with an append-only ADJUSTMENT in the same bundle.
     if (hasLedger && ledgerBal !== 0) {
       ops.push(buildInventoryLedgerOp({
-        id: `itx_reset_${input.productId}_${now}`,
+        id: safeRandomUUID(),
         productId: input.productId,
         variantId: input.variantId,
         type: 'ADJUSTMENT',
@@ -88,6 +91,7 @@ async function addInputOps(
         referenceId: 'RESET_INFINITE',
         deviceId: '',
         userId,
+        actorId,
         notes: 'System: Reset infinite baseline to start tracking',
         createdAt: now - 1,
       }));
@@ -98,7 +102,7 @@ async function addInputOps(
     const ledgerBase = hasLedger ? ledgerBal : cachedStock;
     if (!hasLedger && cachedStock !== 0) {
       const baselineRec: InventoryTxRecord = {
-        id: `itx_baseline_${input.productId}`,
+        id: safeRandomUUID(),
         productId: input.productId,
         variantId: input.variantId,
         type: 'INITIAL',
@@ -108,6 +112,7 @@ async function addInputOps(
         referenceId: input.productId,
         deviceId: '',
         userId,
+        actorId,
         notes: 'Initial inventory baseline (ledger seed)',
         createdAt: now - 1,
       };
@@ -126,7 +131,7 @@ async function addInputOps(
     ? 'ADJUSTMENT'
     : (input.type === 'AUDIT' ? 'AUDIT' : 'PURCHASE');
   const ledgerRec: InventoryTxRecord = {
-    id: `itx_stock_${id}`,
+    id: safeRandomUUID(),
     productId: input.productId,
     variantId: input.variantId,
     type: movementType,
@@ -136,6 +141,7 @@ async function addInputOps(
     referenceId: id,
     deviceId: '',
     userId,
+    actorId,
     notes: input.notes,
     createdAt: now,
   };
@@ -160,6 +166,7 @@ async function addInputOps(
       supplier: input.supplier || 'Direct',
       supplier_id: input.supplierId || null,
       added_by: userId,
+      actor_id: actorId,
       notes: input.notes || null,
       purchased_at: (input.date || new Date(now)).toISOString(),
     },
@@ -233,6 +240,7 @@ export async function commitStockMovements(
     const apply = Math.min(amt, Math.max(0, billAmt - alreadyPaid));
     if (apply <= 0) continue;
     paidBySupplier.set(p.supplierId, alreadyPaid + apply);
+    const payActor = getCurrentActor(p.userId);
     ops.push({
       table: 'payments', op: 'insert',
       row: {
@@ -241,8 +249,8 @@ export async function commitStockMovements(
         mode_code: p.paymentMode || 'cash',
         amount: -apply,
         reference: `Supplier Payment: ${p.supplierId}`,
-        user_id: p.userId || 'system',
-        notes: p.note || 'Batch stock-in payment',
+        user_id: payActor.name,
+        actor_id: payActor.id,
       },
     });
   }

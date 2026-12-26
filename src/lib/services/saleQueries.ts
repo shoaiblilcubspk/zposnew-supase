@@ -10,7 +10,7 @@ import { mapSqliteSale, batchHydrateSaleItems, hydrateRefundedQuantities } from 
 
 export async function getAllSales(): Promise<Sale[]> {
   const rows = await localQuery<any>(
-    `SELECT * FROM sales WHERE status NOT IN ('deleted', 'void') ORDER BY sold_at DESC;`
+    `SELECT * FROM sales WHERE status NOT IN ('deleted', 'void') AND deleted_at IS NULL ORDER BY sold_at DESC;`
   );
   return batchHydrateSaleItems(rows);
 }
@@ -30,7 +30,7 @@ export async function searchSales(filters: {
   salesman?: string;
   saleType?: string;
 }): Promise<Sale[]> {
-  const conditions: string[] = ["status NOT IN ('deleted', 'void')"];
+  const conditions: string[] = ["status NOT IN ('deleted', 'void')", 'deleted_at IS NULL'];
   const params: any[] = [];
 
   if (filters.startDate) { conditions.push('sold_at >= ?'); params.push(filters.startDate.toISOString()); }
@@ -65,6 +65,7 @@ export async function getReportSalesLocal(startDate: Date, endDate: Date): Promi
   const rows = await localQuery<any>(
     `SELECT * FROM sales
      WHERE status NOT IN ('refunded', 'deleted', 'pending', 'void')
+       AND deleted_at IS NULL
        AND sold_at >= ? AND sold_at <= ?
      ORDER BY sold_at DESC;`,
     [startDate.toISOString(), endDate.toISOString()]
@@ -84,6 +85,7 @@ export async function getReportRefundsLocal(startDate: Date, endDate: Date): Pro
   const rows = await localQuery<any>(
     `SELECT * FROM sales
      WHERE status IN ('refunded', 'partially_refunded')
+       AND deleted_at IS NULL
        AND sold_at >= ? AND sold_at <= ?
      ORDER BY sold_at DESC;`,
     [startDate.toISOString(), endDate.toISOString()]

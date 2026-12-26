@@ -17,6 +17,7 @@ import { TransactionTable, computeWalletTotals, buildExportColumns, buildExportR
 import { TransactionFilters } from './TransactionFilters';
 import { TransactionHeaderCards } from './TransactionHeaderCards';
 import { isDraftSale, computeDateRange } from './TransactionsManager.utils';
+import { getEffectiveTotal } from '../../lib/reportsUtils';
 import { useCloudSearch } from './TransactionsManager.cloudSearch';
 
 export function TransactionsManager() {
@@ -164,17 +165,17 @@ export function TransactionsManager() {
     }).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [appSales, startTs, endTs, searchTerm, paymentFilter, saleTypeFilter, selectedCashier, selectedSalesman, statusFilter]);
 
-  const totalRevenue = filteredTransactions.reduce((s, x) => s + (x.total - (x.refundedAmount || 0)), 0);
+  const totalRevenue = filteredTransactions.reduce((s, x) => s + getEffectiveTotal(x), 0);
   const totalItemsSold = filteredTransactions.reduce((s, x) => s + (x.items || []).reduce((i, item) => i + item.quantity, 0), 0);
   const retailSalesTotal = useMemo(() => {
     return filteredTransactions
       .filter(t => t.saleType === 'retail' || !t.saleType)
-      .reduce((sum, t) => sum + (t.total - (t.refundedAmount || 0)), 0);
+      .reduce((sum, t) => sum + getEffectiveTotal(t), 0);
   }, [filteredTransactions]);
   const wholesaleSalesTotal = useMemo(() => {
     return filteredTransactions
       .filter(t => t.saleType === 'wholesale')
-      .reduce((sum, t) => sum + (t.total - (t.refundedAmount || 0)), 0);
+      .reduce((sum, t) => sum + getEffectiveTotal(t), 0);
   }, [filteredTransactions]);
   const walletTotals = computeWalletTotals(filteredTransactions, appExpenses, appPayments, startTs, endTs);
 

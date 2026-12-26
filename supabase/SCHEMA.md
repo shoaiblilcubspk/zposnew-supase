@@ -239,6 +239,23 @@
 - `scripts/setup-supabase.mjs` provisions the private `pos-backups` bucket with
   `authenticated`-only policies before running the migration runner.
 
+### Actor trace IDs & sale soft-delete tombstone (0033)
+- **`sales.deleted_at`** (timestamptz, indexed): deletes are soft-delete tombstones
+  (`status = 'deleted'` + `deleted_at`), so a deleted bill propagates to every device on pull
+  (§1.7.5). All sale read queries filter `deleted_at IS NULL`. A refunded bill is tombstoned
+  without re-restoring stock or re-reversing money; a partially-refunded bill reverses only
+  the remaining unrefunded quantity/amount.
+- **Actor id + real name on every write path**: new text columns
+  `sales.created_by_id`, `sale_voids.voided_by_id`, `sale_refunds.refunded_by_id`,
+  `sale_audit_log.performed_by_id`, `inventory_ledger.actor_id`, `payments.actor_id`,
+  `customer_ledger.actor_id`, `expenses.actor_id`, `purchase_records.actor_id`,
+  `purchase_records.reference_id`, `price_history.actor_id`,
+  `variant_stock_history.cashier_id`. The client writes the logged-in staff UUID + display name
+  inside the same atomic bundle; the existing name columns remain for display compatibility.
+- **Supplier/customer payment UUID PKs**: caller references (e.g. `sup_pay_...`) are stored in
+  `reference_id`/`reference`, never reused as a row `id` (cloud PKs are uuid), removing the
+  `apply_bundle` 400 on supplier payments.
+
 ### Repair safety net (0015)
 - **repair_quarantine**: `id`, `table_name`, `row_id`, `payload` (jsonb), `reason`, `created_at`.
   RLS enabled; `service_role`-only policy/grants since 0031. `scripts/repair-halfsaved.mjs` moves

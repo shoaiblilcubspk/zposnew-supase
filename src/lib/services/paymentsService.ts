@@ -126,11 +126,14 @@ export const buildSalePaymentMoves = (sale: any): any[] => {
 export const buildReversePaymentMoves = (sale: any, ratio = 1): any[] => {
   const ref = sale.id;
   if (isCreditSale(sale)) return [];
+  // Reverse the ORIGINAL wallet direction: normal sale (IN) reverses OUT; return (OUT) reverses IN.
+  const origDirection = resolveReversal(saleTxnType(sale)).wallet;
+  const reverseDirection = origDirection === 'IN' ? 'OUT' : 'IN';
   if (sale.paymentMethod === 'split' && sale.splitPayments?.length) {
     return sale.splitPayments.map((p: any) => ({
       id: generateId(),
       modeId: normalizePaymentMethod(p.method),
-      delta: -Math.abs(Number(p.amount || 0)) * ratio,
+      delta: walletDelta(Number(p.amount || 0), reverseDirection) * ratio,
       referenceId: ref,
       note: `Reverse ${sale.invoiceNumber || ref}`,
     }));
@@ -138,7 +141,7 @@ export const buildReversePaymentMoves = (sale: any, ratio = 1): any[] => {
   return [{
     id: generateId(),
     modeId: normalizePaymentMethod(sale.paymentMethod),
-    delta: -Math.abs(Number(sale.total || 0)) * ratio,
+    delta: walletDelta(Number(sale.total || 0), reverseDirection) * ratio,
     referenceId: ref,
     note: `Reverse ${sale.invoiceNumber || ref}`,
   }];

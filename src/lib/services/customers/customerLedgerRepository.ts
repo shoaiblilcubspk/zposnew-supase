@@ -7,6 +7,7 @@
 
 import { localQuery, localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { CustomerLedger } from '../../../types';
+import { getCurrentActor } from '../../auth/actor';
 
 export interface CustomerPaymentInput {
   customerId: string;
@@ -34,6 +35,7 @@ export async function receiveCustomerPayment(
     throw new Error('Payment amount must be a positive number.');
   }
   const paymentMode = params.paymentMode || 'cash';
+  const actor = getCurrentActor(params.createdBy);
 
   const balanceBefore = await getCustomerBalance(params.customerId);
   const balanceAfter = balanceBefore - paymentAmount;
@@ -51,7 +53,8 @@ export async function receiveCustomerPayment(
         sale_id: null,
         payment_mode: paymentMode,
         notes: params.note || params.reference || 'Payment Received',
-        user_id: params.createdBy || 'cashier',
+        user_id: actor.name,
+        actor_id: actor.id,
       },
     },
     // 3. Record the cash inflow in the payments ledger (append-only).
@@ -62,7 +65,8 @@ export async function receiveCustomerPayment(
         mode_code: paymentMode,
         amount: paymentAmount,
         reference: `Customer Payment: ${params.customerId}`,
-        user_id: params.createdBy || 'cashier',
+        user_id: actor.name,
+        actor_id: actor.id,
       },
     },
   ];
@@ -91,6 +95,7 @@ export async function refundCustomerPayment(params: {
     throw new Error('Refund amount must be a positive number.');
   }
   const paymentMode = params.paymentMode || 'cash';
+  const actor = getCurrentActor(params.createdBy);
 
   const balanceBefore = await getCustomerBalance(params.customerId);
   const balanceAfter = balanceBefore + refundAmount;
@@ -108,7 +113,8 @@ export async function refundCustomerPayment(params: {
         sale_id: null,
         payment_mode: paymentMode,
         notes: params.note || params.reference || 'Customer Refund',
-        user_id: params.createdBy || 'cashier',
+        user_id: actor.name,
+        actor_id: actor.id,
       },
     },
     // 3. Record the cash outflow in the payments ledger (append-only).
@@ -119,7 +125,8 @@ export async function refundCustomerPayment(params: {
         mode_code: paymentMode,
         amount: -refundAmount,
         reference: `Customer Refund: ${params.customerId}`,
-        user_id: params.createdBy || 'cashier',
+        user_id: actor.name,
+        actor_id: actor.id,
       },
     },
   ];

@@ -89,7 +89,7 @@ const PAYMENT_SELECT = `
   LEFT JOIN payment_modes pm ON p.mode_code = pm.code`;
 
 export async function getSaleById(id: string): Promise<Sale | null> {
-  const saleRow = await localQueryOne<any>(`SELECT * FROM sales WHERE id = ?;`, [id]);
+  const saleRow = await localQueryOne<any>(`SELECT * FROM sales WHERE id = ? AND deleted_at IS NULL;`, [id]);
   if (!saleRow) return null;
 
   const [itemRows, paymentRows] = await Promise.all([
@@ -194,7 +194,7 @@ export async function hydrateRefundedQuantities(sales: Sale[]): Promise<Sale[]> 
       ...sale,
       items: items.map((item, idx) => ({
         ...item,
-        refundedQuantity: Math.min(Number(item.quantity) || 0, byIndex.get(idx) || 0),
+        refundedQuantity: Math.min(Math.abs(Number(item.quantity) || 0), byIndex.get(idx) || 0),
       })),
     };
   });
@@ -202,7 +202,7 @@ export async function hydrateRefundedQuantities(sales: Sale[]): Promise<Sale[]> 
 
 export async function getRecentSales(limit = 100): Promise<Sale[]> {
   const rows = await localQuery<any>(
-    `SELECT * FROM sales WHERE status NOT IN ('deleted', 'void') ORDER BY sold_at DESC LIMIT ?;`,
+    `SELECT * FROM sales WHERE status NOT IN ('deleted', 'void') AND deleted_at IS NULL ORDER BY sold_at DESC LIMIT ?;`,
     [limit]
   );
   return batchHydrateSaleItems(rows);
@@ -211,7 +211,7 @@ export async function getRecentSales(limit = 100): Promise<Sale[]> {
 export async function getSalesByDateRange(startDate: number, endDate: number): Promise<Sale[]> {
   const rows = await localQuery<any>(
     `SELECT * FROM sales
-     WHERE sold_at >= ? AND sold_at <= ? AND status NOT IN ('deleted', 'void')
+     WHERE sold_at >= ? AND sold_at <= ? AND status NOT IN ('deleted', 'void') AND deleted_at IS NULL
      ORDER BY sold_at DESC;`,
     [new Date(startDate).toISOString(), new Date(endDate).toISOString()]
   );

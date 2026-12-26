@@ -84,13 +84,15 @@ export function PaymentForm({
   appSelectedCustomer,
   handleSelectCustomer,
 }: PaymentFormProps) {
+  const billMagnitude = Math.abs(finalTotal);
+  const isReturnBill = finalTotal < 0;
   return (
     <div className="p-4 space-y-3.5 order-1 md:order-2 bg-app">
       {/* Net Payable card — mobile only */}
       <div className="p-3.5 rounded-xl bg-primary text-white border border-primary relative md:hidden mb-1 shadow-sm">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-semibold text-emerald-100 uppercase tracking-wider">{"Net Payable"}</p>
+            <p className="text-[11px] font-semibold text-emerald-100 uppercase tracking-wider">{isReturnBill ? "Net Refund" : "Net Payable"}</p>
             <h3 className="text-2xl font-sans font-bold text-white tabular-nums mt-0.5">{formatCurrency(finalTotal, appSettings.currency)}</h3>
           </div>
           <div className="px-2 py-0.5 rounded-lg bg-white/20 text-[12px] font-sans font-bold text-white tabular-nums">
@@ -169,8 +171,8 @@ export function PaymentForm({
         ) : (
           <div className="space-y-3">
             <div className="flex justify-between items-center">
-              <label className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">{"Received Amount"}</label>
-              <button onClick={() => setAmountPaid(finalTotal.toString())} className="text-[11px] font-medium text-primary bg-primary/10 px-2 py-0.5 rounded hover:bg-primary/20 transition-colors">{"Exact Amount"}</button>
+              <label className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">{isReturnBill ? "Refund Amount" : "Received Amount"}</label>
+              <button onClick={() => setAmountPaid(billMagnitude.toString())} className="text-[11px] font-medium text-primary bg-primary/10 px-2 py-0.5 rounded hover:bg-primary/20 transition-colors">{"Exact Amount"}</button>
             </div>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[12px] font-mono text-neutral-400">{appSettings.currency || 'PKR'}</span>
@@ -204,7 +206,7 @@ export function PaymentForm({
             <div className={`p-3 rounded-md flex items-center justify-between border ${change >= 0 ? 'bg-primary/5 border-primary/20 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/5 border-amber-500/20 text-amber-600 dark:text-amber-400'}`}>
               <div>
                 <p className="text-[11px] font-medium uppercase tracking-wider mb-0.5">
-                  {change >= 0 ? "Change" : "Balance Due"}
+                  {change >= 0 ? "Change" : (isReturnBill ? "Refund Due" : "Balance Due")}
                 </p>
                 <p className="text-lg font-mono font-semibold tabular-nums">
                   {formatCurrency(Math.abs(change), appSettings.currency)}

@@ -12,22 +12,30 @@
 import { Sale } from '../../../types';
 import { localQuery, localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { safeRandomUUID } from '../../crypto/uuid';
+import { getCurrentActor } from '../../auth/actor';
 import {
   buildInventoryLedgerOp, dispatchInventoryTxEvent, type InventoryTxRecord,
 } from '../inventory/inventoryLedgerRepository';
 import { buildSaleAuditLogOp } from '../auditLogService';
+import {
+  parseSaleLineQuantity, assertValidSaleLineQuantity, newSaleLedgerQuantity, newSaleLedgerType,
+  reverseSaleLedgerQuantity, reverseSaleLedgerType, validateSplitPayments,
+} from './saleSignUtils';
 
 export { voidSale } from './saleVoidCoordinator';
 
 export async function editSale(
   oldSaleId: string,
   updatedSale: Omit<Sale, 'id'>,
-  cashierName = 'cashier',
+  cashierName?: string,
   operationId?: string
 ): Promise<Sale> {
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const operation_id = operationId ?? newOperationId();
+  const actor = getCurrentActor(cashierName);
+  const actorName = actor.name;
+  const actorId = actor.id;
 
   const oldSale = await localQueryOne<any>(`SELECT * FROM sales WHERE id = ?;`, [oldSaleId]);
   if (!oldSale) throw new Error(`Sale ${oldSaleId} not found.`);
@@ -37,22 +45,13 @@ export async function editSale(
   const upd = updatedSale as any;
   const updSplit = upd.splitPayments || (updatedSale as any).splitPayments || [];
   if ((updatedSale.paymentMethod as string) === 'split') {
-    if (!Array.isArray(updSplit) || updSplit.length === 0) {
-      throw new Error('Split payment requires at least one payment line.');
-    }
-    if (updSplit.some((p: any) => !(Number(p.amount) > 0))) {
-      throw new Error('Every split payment amount must be greater than zero.');
-    }
-    const splitSum = updSplit.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
-    if (Math.abs(splitSum - Number(updatedSale.total || 0)) > 0.01) {
-      throw new Error(`Split payments total (${splitSum}) must match the bill total (${Number(updatedSale.total || 0)}).`);
-    }
+    validateSplitPayments(updSplit, updatedSale.total);
   }
   if (updatedSale.paymentMethod === 'credit' && !updatedSale.customerId) {
     throw new Error('Credit sales require a selected customer.');
   }
   const oldItems = await localQuery<any>(`SELECT * FROM sale_items WHERE sale_id = ?;`, [oldSaleId]);
-  const oldPayments = await localQuery<any>(`SELECT * FROM payments WHERE sale_id = ? AND amount > 0;`, [oldSaleId]);
+  const oldPayments = await localQuery<any>(`SELECT * FROM payments WHERE sale_id = ? AND amount <> 0;`, [oldSaleId]);
   const editProductCache = new Map<string, { tracked: boolean }>();
   const isTrackedProduct = async (productId: string): Promise<boolean> => {
     if (editProductCache.has(productId)) return editProductCache.get(productId)!.tracked;
@@ -90,7 +89,10 @@ export async function editSale(
   // 1. Void audit row + free the original invoice number by renaming the old sale.
   ops.push({
     table: 'sale_voids', op: 'insert',
-    row: { sale_id: oldSaleId, reason: 'Superseded by edit', voided_by: null, device_id: oldSale.device_id || null },
+    row: {
+      id: safeRandomUUID(), sale_id: oldSaleId, reason: 'Superseded by edit',
+      voided_by: actorName, voided_by_id: actorId || null, device_id: oldSale.device_id || null,
+    },
   });
   ops.push({
     table: 'sales', op: 'update', id: oldSaleId,
@@ -102,30 +104,33 @@ export async function editSale(
   });
   ops.push(buildSaleAuditLogOp({
     saleId: newSaleId, invoiceNumber: keepInvoice, action: 'edited',
-    performedByName: cashierName, note: `Edited from ${oldSale.invoice_number}`,
+    performedByName: actorName, performedById: actorId, note: `Edited from ${oldSale.invoice_number}`,
   }));
 
-  // 2. Reverse old items -> append IN ledger rows (never delete the immutable items).
+  // 2. Reverse old items -> append opposite-sign ledger rows (never delete immutable items).
+  //    Normal sold qty (+) reverses to stock IN; returned qty (-) reverses back out.
   for (const it of oldItems) {
     if (!it.product_id) continue;
     const qty = Number(it.quantity) || 0;
-    if (qty <= 0 || !(await isTrackedProduct(it.product_id))) continue;
+    if (qty === 0 || !(await isTrackedProduct(it.product_id))) continue;
+    const reversalQty = reverseSaleLedgerQuantity(qty);
     const rec: InventoryTxRecord = {
-      id: `itx_edit_rev_${oldSaleId}_${it.id}`,
+      id: safeRandomUUID(),
       productId: it.product_id,
       variantId: it.variant_id || undefined,
-      type: 'INVENTORY_IN',
-      quantity: qty,
+      type: reverseSaleLedgerType(qty, 'INVENTORY_IN'),
+      quantity: reversalQty,
       referenceType: 'SALE',
       referenceId: oldSaleId,
       deviceId: oldSale.device_id || '',
-      userId: cashierName,
+      userId: actorName,
+      actorId,
       notes: `Sale Edit: old item reversed (${oldSale.invoice_number})`,
       createdAt: now,
     };
     ops.push(buildInventoryLedgerOp(rec));
     ledgerRecords.push(rec);
-    stockDelta.set(it.product_id, (stockDelta.get(it.product_id) ?? 0) + qty);
+    stockDelta.set(it.product_id, (stockDelta.get(it.product_id) ?? 0) + reversalQty);
   }
 
   // 3. Reverse old payments -> append negative payment rows (never delete).
@@ -135,8 +140,10 @@ export async function editSale(
       ops.push({
         table: 'payments', op: 'insert',
         row: {
+          id: safeRandomUUID(),
           sale_id: oldSaleId, mode_code: op.mode_code, amount: -amt,
-          reference: `edit-reversal ${oldSale.invoice_number}`, device_id: oldSale.device_id || null, user_id: cashierName,
+          reference: `edit-reversal ${oldSale.invoice_number}`, device_id: oldSale.device_id || null,
+          user_id: actorName, actor_id: actorId || null,
         },
       });
     }
@@ -161,8 +168,10 @@ export async function editSale(
     ops.push({
       table: 'customer_ledger', op: 'insert',
       row: {
+        id: safeRandomUUID(),
         customer_id: oldSale.customer_id, type: 'reversal', amount: -oldTotal, sale_id: oldSaleId,
-        payment_mode: 'credit', notes: `Sale Edit reversal: ${oldSale.invoice_number}`, user_id: cashierName,
+        payment_mode: 'credit', notes: `Sale Edit reversal: ${oldSale.invoice_number}`,
+        user_id: actorName, actor_id: actorId || null,
       },
     });
   }
@@ -180,7 +189,8 @@ export async function editSale(
       device_id: oldSale.device_id || null,
       customer_id: newSale.customerId || null,
       customer_name: newSale.customerName || null,
-      user_id: cashierName,
+      user_id: actorName,
+      created_by_id: actorId || null,
       salesman_id: newSale.salesmanId || null,
       salesman_name: newSale.salesmanName || null,
       subtotal: newSale.subtotal || 0,
@@ -206,7 +216,8 @@ export async function editSale(
     const prodName = item.product?.name || item.name || item.productName || 'Item';
     const prodPrice = Number(item.product?.price ?? item.unitPrice ?? item.price ?? 0);
     const prodCost = Number(item.product?.cost ?? item.unitCost ?? item.cost ?? 0);
-    const qty = Number(item.quantity) || 1;
+    const qty = parseSaleLineQuantity(item.quantity);
+    assertValidSaleLineQuantity(qty, prodName);
     const discount = Number(item.discount) || 0;
     const subtotal = Number(item.subtotal ?? (prodPrice * qty));
     const variantId = item.selectedVariantId || item.variantId || null;
@@ -223,22 +234,24 @@ export async function editSale(
     if (prodId) {
       const tracked = await isTrackedProduct(prodId);
       if (tracked) {
+        const ledgerQty = newSaleLedgerQuantity(qty);
         const rec: InventoryTxRecord = {
-          id: `itx_edit_out_${newSaleId}_${newItemId}`,
+          id: safeRandomUUID(),
           productId: prodId,
           variantId: variantId || undefined,
-          type: 'INVENTORY_OUT',
-          quantity: -Math.abs(qty),
+          type: newSaleLedgerType(qty),
+          quantity: ledgerQty,
           referenceType: 'SALE',
           referenceId: newSaleId,
           deviceId: oldSale.device_id || '',
-          userId: cashierName,
+          userId: actorName,
+          actorId,
           notes: `Sale Edit: new item applied (${keepInvoice})`,
           createdAt: now,
         };
         ops.push(buildInventoryLedgerOp(rec));
         ledgerRecords.push(rec);
-        stockDelta.set(prodId, (stockDelta.get(prodId) ?? 0) - Math.abs(qty));
+        stockDelta.set(prodId, (stockDelta.get(prodId) ?? 0) + ledgerQty);
       }
     }
   }
@@ -248,14 +261,20 @@ export async function editSale(
     for (const sp of newSale.splitPayments) {
       ops.push({
         table: 'payments', op: 'insert',
-        row: { sale_id: newSaleId, mode_code: sp.method, amount: Number(sp.amount) || 0, reference: sp.reference || null, user_id: cashierName },
+        row: {
+          id: safeRandomUUID(), sale_id: newSaleId, mode_code: sp.method, amount: Number(sp.amount) || 0,
+          reference: sp.reference || null, user_id: actorName, actor_id: actorId || null,
+        },
       });
     }
   } else {
     const pm = newSale.paymentMethod === 'split' ? 'cash' : (newSale.paymentMethod || 'cash');
     ops.push({
       table: 'payments', op: 'insert',
-      row: { sale_id: newSaleId, mode_code: pm, amount: Number(newSale.total) || 0, reference: null, user_id: cashierName },
+      row: {
+        id: safeRandomUUID(), sale_id: newSaleId, mode_code: pm, amount: Number(newSale.total) || 0,
+        reference: null, user_id: actorName, actor_id: actorId || null,
+      },
     });
   }
   if (newSale.customerId && newSale.paymentMethod === 'credit') {
@@ -265,8 +284,10 @@ export async function editSale(
     ops.push({
       table: 'customer_ledger', op: 'insert',
       row: {
+        id: safeRandomUUID(),
         customer_id: newSale.customerId, type: 'sale', amount: newTotal, sale_id: newSaleId,
-        payment_mode: 'credit', notes: `Sale Edit: ${keepInvoice}`, user_id: cashierName,
+        payment_mode: 'credit', notes: `Sale Edit: ${keepInvoice}`,
+        user_id: actorName, actor_id: actorId || null,
       },
     });
   }

@@ -15,10 +15,15 @@
 import { Sale } from '../../../types';
 import { safeRandomUUID } from '../../crypto/uuid';
 import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
+import { getCurrentActor } from '../../auth/actor';
 import {
   buildInventoryLedgerOp, dispatchInventoryTxEvent, type InventoryTxRecord,
 } from '../inventory/inventoryLedgerRepository';
 import { buildSaleAuditLogOp } from '../auditLogService';
+import {
+  parseSaleLineQuantity, assertValidSaleLineQuantity, newSaleLedgerQuantity, newSaleLedgerType,
+  validateSplitPayments,
+} from './saleSignUtils';
 
 export async function commitLocalSale(
   saleInput: Omit<Sale, 'id'>,
@@ -29,19 +34,14 @@ export async function commitLocalSale(
   const nowIso = new Date(now).toISOString();
   const operation_id = operationId ?? newOperationId();
   const isDraft = saleInput.status === 'pending' || Boolean(saleInput.notes?.includes('DRAFT_SALE'));
+  const currentActor = getCurrentActor();
+  const actorName = saleInput.cashier?.trim() || currentActor.name;
+  const actorId = (saleInput as any).createdById || currentActor.id;
 
   // Validation BEFORE any write — a malformed sale fails with zero partial state.
   const isSplit = saleInput.paymentMethod === 'split';
   if (isSplit) {
-    const splits = saleInput.splitPayments || [];
-    if (splits.length === 0) throw new Error('Split payment requires at least one payment line.');
-    if (splits.some((p: any) => !(Number(p.amount) > 0))) {
-      throw new Error('Every split payment amount must be greater than zero.');
-    }
-    const splitSum = splits.reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
-    if (Math.abs(splitSum - Number(saleInput.total || 0)) > 0.01) {
-      throw new Error(`Split payments total (${splitSum}) must match the bill total (${Number(saleInput.total || 0)}).`);
-    }
+    validateSplitPayments(saleInput.splitPayments, saleInput.total);
   }
   if (saleInput.paymentMethod === 'credit' && !saleInput.customerId) {
     throw new Error('Credit sales require a selected customer.');
@@ -50,9 +50,10 @@ export async function commitLocalSale(
   const sale: Sale = {
     ...saleInput,
     id,
+    cashier: actorName,
     timestamp: new Date(now),
     receiptNumber: saleInput.invoiceNumber,
-  };
+  } as Sale;
 
   const saleItems = (sale.items || []).map((rawItem) => {
     const item = rawItem as any;
@@ -60,7 +61,7 @@ export async function commitLocalSale(
     const prodName = item.product?.name || item.name || item.productName || 'Item';
     const prodPrice = Number(item.product?.price ?? item.unitPrice ?? item.price ?? 0);
     const prodCost = Number(item.product?.cost ?? item.unitCost ?? item.cost ?? 0);
-    const qty = Number(item.quantity) || 1;
+    const qty = parseSaleLineQuantity(item.quantity);
     const discount = Number(item.discount) || 0;
     const subtotal = Number(item.subtotal ?? (prodPrice * qty));
     const variantId = item.selectedVariantId || item.variantId || null;
@@ -94,7 +95,8 @@ export async function commitLocalSale(
       device_id: sale.deviceId || null,
       customer_id: sale.customerId || null,
       customer_name: sale.customerName || null,
-      user_id: sale.cashier || 'cashier',
+      user_id: actorName,
+      created_by_id: actorId || null,
       salesman_id: sale.salesmanId || null,
       salesman_name: sale.salesmanName || null,
       subtotal: sale.subtotal || 0,
@@ -132,9 +134,7 @@ export async function commitLocalSale(
   };
 
   for (const item of saleItems) {
-    if (!(Number(item.quantity) > 0)) {
-      throw new Error(`Invalid quantity for "${item.name}".`);
-    }
+    assertValidSaleLineQuantity(item.quantity, item.name);
     ops.push({
       table: 'sale_items',
       op: 'insert',
@@ -172,7 +172,7 @@ export async function commitLocalSale(
           baselineByProduct.set(item.productId, baseline);
           if (baseline > 0) {
             const initRec: InventoryTxRecord = {
-              id: `itx_init_${item.productId}`,
+              id: safeRandomUUID(),
               productId: item.productId,
               variantId: item.variantId || undefined,
               type: 'INITIAL',
@@ -180,7 +180,8 @@ export async function commitLocalSale(
               referenceType: 'AUDIT',
               referenceId: item.productId,
               deviceId: sale.deviceId || '',
-              userId: sale.cashier || 'cashier',
+              userId: actorName,
+              actorId,
               notes: 'Initial inventory baseline',
               createdAt: now - 1000,
             };
@@ -193,22 +194,26 @@ export async function commitLocalSale(
         }
       }
 
+      // Signed stock movement: normal sale qty (+) -> negative OUT; return qty (-) -> positive RETURN.
+      const ledgerQty = newSaleLedgerQuantity(item.quantity);
+      const isReturnLine = item.quantity < 0;
       const outRec: InventoryTxRecord = {
-        id: `itx_sale_${item.id}`,
+        id: safeRandomUUID(),
         productId: item.productId,
         variantId: item.variantId || undefined,
-        type: 'INVENTORY_OUT',
-        quantity: -Math.abs(item.quantity),
+        type: newSaleLedgerType(item.quantity),
+        quantity: ledgerQty,
         referenceType: 'SALE',
         referenceId: id,
         deviceId: sale.deviceId || '',
-        userId: sale.cashier || 'cashier',
-        notes: `Sale: ${sale.invoiceNumber}`,
+        userId: actorName,
+        actorId,
+        notes: `${isReturnLine ? 'Return' : 'Sale'}: ${sale.invoiceNumber}`,
         createdAt: now,
       };
       ops.push(buildInventoryLedgerOp(outRec));
       ledgerRecords.push(outRec);
-      stockDelta.set(item.productId, (stockDelta.get(item.productId) ?? 0) - Math.abs(item.quantity));
+      stockDelta.set(item.productId, (stockDelta.get(item.productId) ?? 0) + ledgerQty);
     }
   }
 
@@ -244,7 +249,8 @@ export async function commitLocalSale(
           amount: sp.amount,
           reference: sp.reference || null,
           device_id: sale.deviceId || null,
-          user_id: sale.cashier || null,
+          user_id: actorName,
+          actor_id: actorId || null,
         },
       });
     }
@@ -259,7 +265,8 @@ export async function commitLocalSale(
         amount: sale.total || 0,
         reference: null,
         device_id: sale.deviceId || null,
-        user_id: sale.cashier || null,
+        user_id: actorName,
+        actor_id: actorId || null,
       },
     });
   }
@@ -285,7 +292,8 @@ export async function commitLocalSale(
         payment_mode: 'credit',
         notes: `Sale: ${sale.invoiceNumber}`,
         device_id: sale.deviceId || null,
-        user_id: sale.cashier || null,
+        user_id: actorName,
+        actor_id: actorId || null,
       },
     });
   }
@@ -297,7 +305,8 @@ export async function commitLocalSale(
       saleId: id,
       invoiceNumber: sale.invoiceNumber,
       action: 'created',
-      performedByName: sale.cashier || 'cashier',
+      performedByName: actorName,
+      performedById: actorId,
       note: `Sale ${sale.invoiceNumber} — total ${sale.total ?? 0}`,
     }));
   }

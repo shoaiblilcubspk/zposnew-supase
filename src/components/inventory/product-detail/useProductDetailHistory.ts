@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { ArrowUpRight, ArrowDownLeft, Ban } from 'lucide-react';
 import { getSaleById } from '../../../lib/services/sales/salesRepository';
 import { sonner } from '../../../lib/sonner';
+import { getCurrentActor } from '../../../lib/auth/actor';
 
 export function useProductDetailHistory({
   productStockHistory,
@@ -86,7 +87,7 @@ export function useProductDetailHistory({
         ? (h.createdAt instanceof Date ? h.createdAt : new Date(typeof h.createdAt === 'number' ? h.createdAt : Number(h.createdAt)))
         : (h.timestamp ? (h.timestamp instanceof Date ? h.timestamp : new Date(Number(h.timestamp))) : new Date());
 
-      const userDisplay = h.userId || h.cashierName || 'Admin';
+      const userDisplay = h.userId || h.cashierName || h.actorId || getCurrentActor().name;
 
       history.push({
         id: h.id,

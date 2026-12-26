@@ -42,14 +42,15 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
 
   const handleSelectMethod = (m: string) => {
     setPaymentMethod(m as any);
+    const billMagnitude = Math.abs(finalTotal);
     if (m === 'split') {
-      const half = (finalTotal / 2).toString();
+      const half = (billMagnitude / 2).toString();
       setSplitAmountA(half);
       setSplitAmountB(half);
     } else if (m === 'cash') {
       setAmountPaid('');
     } else {
-      setAmountPaid(finalTotal > 0 ? finalTotal.toString() : '');
+      setAmountPaid(billMagnitude > 0 ? billMagnitude.toString() : '');
     }
   };
 
@@ -79,7 +80,7 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
 
   useEffect(() => {
     if (paymentMethod !== 'cash' && paymentMethod !== 'split') {
-      setAmountPaid(finalTotal.toString());
+      setAmountPaid(Math.abs(finalTotal).toString());
     }
   }, [finalTotal, paymentMethod]);
 
@@ -97,7 +98,7 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
     };
   }, []);
 
-  const quickAmounts = useMemo(() => computeQuickAmounts(finalTotal), [finalTotal]);
+  const quickAmounts = useMemo(() => computeQuickAmounts(Math.abs(finalTotal)), [finalTotal]);
 
   const editingSale = useMemo(() => {
     if (!appEditingSaleId) return null;
@@ -132,16 +133,17 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
         if (initialPm === 'split') {
           if (editingSale.splitPayments && editingSale.splitPayments.length >= 2) {
             setSplitMethodA(editingSale.splitPayments[0].method as any);
-            setSplitAmountA(String(editingSale.splitPayments[0].amount));
+            setSplitAmountA(String(Math.abs(Number(editingSale.splitPayments[0].amount) || 0)));
             setSplitMethodB(editingSale.splitPayments[1].method as any);
-            setSplitAmountB(String(editingSale.splitPayments[1].amount));
+            setSplitAmountB(String(Math.abs(Number(editingSale.splitPayments[1].amount) || 0)));
           } else {
-            const half = (finalTotal / 2).toFixed(2);
+            const half = (Math.abs(finalTotal) / 2).toFixed(2);
             setSplitAmountA(half);
             setSplitAmountB(half);
           }
         }
-        setAmountPaid(editingSale.receivedAmount ? String(editingSale.receivedAmount) : String(finalTotal));
+        const editingPaidMagnitude = Math.abs(Number(editingSale.receivedAmount ?? finalTotal) || 0);
+        setAmountPaid(String(editingPaidMagnitude));
         const targetSm = editingSale.salesmanId || useCartStore.getState().salesmanId;
         const matchingSm = appSalesmen.find(s => s.id === targetSm || s.name === editingSale.salesmanName) || appUsers.find(u => u.id === targetSm || u.name === editingSale.salesmanName);
         setSalesmanId(matchingSm?.id || targetSm || '');
@@ -163,17 +165,19 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
 
   // canProcessPayment is declared below — usePOSKeyboard is called after it
 
-  const change = (parseFloat(amountPaid) || 0) - finalTotal;
+  // Cash inputs are positive magnitudes; change = tendered - |bill| (return receipts: excess refund).
+  const billMagnitude = Math.abs(finalTotal);
+  const change = (parseFloat(amountPaid) || 0) - billMagnitude;
   const canProcessPayment = () => {
     if (isProcessing) return false;
     const paid = parseFloat(amountPaid) || 0;
     switch (paymentMethod) {
-      case 'cash': return paid >= finalTotal;
+      case 'cash': return paid + 0.001 >= billMagnitude;
       case 'card': case 'online': case 'credit': return true;
       case 'split': {
         const a = parseFloat(splitAmountA) || 0;
         const b = parseFloat(splitAmountB) || 0;
-        return a > 0 && b > 0 && Math.abs((a + b) - finalTotal) < 0.01;
+        return a > 0 && b > 0 && Math.abs((a + b) - billMagnitude) < 0.01;
       }
       default: return false;
     }
@@ -234,7 +238,7 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
     onPaymentMethod: (method) => {
       handleSelectMethod(method);
     },
-    onExactAmount: () => setAmountPaid(finalTotal.toString()),
+    onExactAmount: () => setAmountPaid(billMagnitude.toString()),
     onProcessPayment: () => handlePaymentRef.current(),
     onClose,
   });
