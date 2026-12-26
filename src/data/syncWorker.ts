@@ -13,6 +13,7 @@
  */
 
 import { getSupabase, isSupabaseConfigured } from './supabaseClient';
+import { hasCloudSession } from './cloudAuth';
 import {
   getPending, markSynced, markError, markFailed, pruneSynced, countPending,
   requeueRecoverable, isDuplicateKeyError, MAX_RECOVERABLE_RETRIES, type SyncQueueRow,

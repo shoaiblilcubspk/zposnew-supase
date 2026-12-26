@@ -10,10 +10,16 @@
 ---
 
 ## 0. What you end up with
-- A Supabase project containing the **complete schema** (all tables, RLS, RPCs, the
+- A Supabase project containing the **complete schema** (all tables, strict RLS, RPCs, the
   `product-images` and private `pos-backups` storage buckets + policies, and generic seeds)
   built purely from `supabase/migrations/*`.
-- The app booting, pulling from the cloud, and usable with the default admin login.
+- **Supabase Auth hardening** applied automatically: public signups disabled, `staff-auth` Edge
+  Function deployed, `anon` schema/table/function/storage access revoked, business tables
+  readable only by `authenticated`, all writes through the `SECURITY DEFINER` `apply_bundle`
+  RPC, and infra tables locked to `service_role`.
+- The app booting, pulling from the cloud, and usable with the default admin login. Local
+  login + local writes work fully offline; cloud push/pull resumes once an authenticated
+  cloud session exists.
 - Everything reproducible: re-running the migration on an empty project rebuilds the whole system.
 
 ---
@@ -32,7 +38,7 @@
 |---|---|---|
 | `VITE_SUPABASE_URL` | app + scripts | Supabase → Project Settings → API → Project URL |
 | `VITE_SUPABASE_ANON_KEY` | app (client) | Project Settings → API → anon/public key |
-| `SUPABASE_SERVICE_ROLE_KEY` | maintenance scripts only (repair) | Project Settings → API → service_role key (**server-side only**) |
+| `SUPABASE_SERVICE_ROLE_KEY` | maintenance scripts + Edge Function runtime | Project Settings → API → service_role key (**server-side only**) |
 | `SUPABASE_MGMT_API_KEY` | migration runner | Supabase account → Access Tokens (Management API) |
 | `SUPABASE_REF` | migration runner | Project ref (the subdomain in the project URL) |
 | `SUPABASE_PROJECT_REGION` | provisioning (optional) | e.g. `ap-south-1` |
@@ -47,8 +53,10 @@ SUPABASE_REF=<project-ref>
 SUPABASE_PROJECT_REGION=ap-south-1
 ```
 
-> The anon key ships to the client; the service-role key is used ONLY by local maintenance
-> scripts (never imported into app code — Rule 6).
+> The anon key ships to the client but has **no table/schema/function/storage access by itself**
+> (migration 0031 revokes all `anon` grants/policies); a Supabase Auth session obtained through
+> `staff-auth` is required for cloud reads/writes. The service-role key is used ONLY by local
+> maintenance scripts and server-side Edge Function runtime (never imported into app code — Rule 6).
 
 ---
 
@@ -60,12 +68,13 @@ node scripts/setup-supabase.mjs
 This creates/configures the project (region from `SUPABASE_PROJECT_REGION`, default
 `ap-south-1`), provisions the `pos-backups` bucket + storage policies, writes the resulting
 URL/keys back into `.env.local`, and then runs the numbered migrations automatically
-(idempotent). If you already created the project in the dashboard, skip this and just fill
+(idempotent). The migration runner also disables public signups and deploys the `staff-auth`
+Edge Function. If you already created the project in the dashboard, skip this and just fill
 `.env.local` (Section 2).
 
 ---
 
-## 4. Provision the database (schema + RLS + bucket + RPCs + seeds)
+## 4. Provision the database (schema + RLS + bucket + RPCs + seeds + auth)
 One command applies every numbered migration in order, idempotently:
 ```
 node scripts/supabase-migrate.mjs
@@ -75,11 +84,17 @@ Check state any time:
 node scripts/supabase-migrate.mjs --status
 ```
 - Idempotent: a `_migrations` ledger prevents re-running an applied file. Safe to re-run.
-- No dashboard clicks: tables, Row Level Security, the `product-images` bucket + its storage
-  policies, the `apply_bundle` RPC + `bundle_operations`, and the `repair_quarantine` table are
-  ALL created by migrations.
+- No dashboard clicks: tables, Row Level Security, the `product-images` and `pos-backups`
+  buckets + storage policies, the `apply_bundle` RPC + `bundle_operations`,
+  `repair_quarantine`, Auth config (`disable_signup: true`, email sign-in enabled, anonymous
+  sign-in disabled), and the `staff-auth` Edge Function are ALL created by migrations + the
+  runner.
 - Equivalent single-file rebuild: running `supabase/MASTER_SCHEMA.sql` on an empty project
-  produces the identical, complete schema (use for a fresh project or a sanity check).
+  produces the complete schema (use for a fresh project or a sanity check); then run
+  `node scripts/supabase-migrate.mjs` to apply the auth hardening config + deploy the
+  `staff-auth` Edge Function (migrations are skipped as already recorded only if `_migrations`
+  is populated; on a fresh master-schema build the runner records/applies missing files and
+  hardens auth). Prefer the normal migration runner for full automation.
 
 ---
 
@@ -88,11 +103,22 @@ node scripts/supabase-migrate.mjs --status
   `updated_at`) — products, categories, suppliers, inventory_ledger, sales, sale_items,
   payments, customers, customer_ledger, expenses, purchase_records, bundles, staff_users,
   roles, history/audit tables, etc. (see `supabase/SCHEMA.md`).
-- **RLS**: enabled on every table with an `anon/authenticated` policy (single-shop model).
+- **RLS (migration 0031)**: enabled on every public table with explicit policies. Business
+  tables: `SELECT` for `authenticated` only (pull path) + `SELECT` grant. Infra tables
+  (`_migrations`, `bundle_operations`, `repair_quarantine`, `sequence_registry`):
+  `service_role` only. No `anon` privileges or policies remain on public tables or storage.
 - **Atomic Action Bundles**: `bundle_operations` (idempotency ledger) + `apply_bundle(text,text,jsonb)`
-  RPC — the ONLY cloud write path for multi-table actions (AGENTS.md §1.5).
-- **Storage**: private `product-images` bucket + scoped storage policies (migration 0009) and
-  private `pos-backups` bucket + scoped storage policies (migration 0029).
+  RPC — `SECURITY DEFINER` with pinned `search_path = public, pg_temp`, executable by
+  `authenticated` and `service_role` — the ONLY cloud write path for client actions
+  (AGENTS.md §1.5). Direct client INSERT/UPDATE/DELETE grants are revoked.
+- **Auth**: `staff-auth` Edge Function (`supabase/functions/staff-auth/index.ts`) deployed with
+  `verify_jwt: false` (callers are not signed in yet); public signups disabled; deterministic
+  `staff-<staff_id>@staff.zpos.local` Auth users are provisioned lazily on first successful
+  staff sign-in using a server-only derived password. The client stores the returned session
+  via `supabase.auth.setSession`.
+- **Storage**: private `product-images` bucket + `authenticated`-only policies (migration 0009,
+  tightened in 0031) and private `pos-backups` bucket + `authenticated`-only policies
+  (migration 0029, tightened in 0031).
 - **Images & avatars**: all images (product, bundle, staff avatar) are content-addressed —
   uploaded once to the `product-images` bucket, stored as a SHA-256 hash on the row
   (`products.image_hash`, `product_images`, `staff_users.avatar`), resolved for display via one
@@ -102,7 +128,7 @@ node scripts/supabase-migrate.mjs --status
   - Roles: `admin`, `manager`, `cashier`, `salesman`.
   - Payment modes: `cash`, `card`, `bank`, `udhar`.
   - Default admin staff user: **username `admin`, password `admin`** (change on first login).
-- **Repair safety net**: `repair_quarantine` table.
+- **Repair safety net**: `repair_quarantine` table (`service_role` only).
 
 ---
 
@@ -111,30 +137,46 @@ node scripts/supabase-migrate.mjs --status
 npm run dev            # browser dev (WASM SQLite)
 # or a packaged build: npm run electron:dev / android:sync / ios:sync
 ```
-On boot the app initialises the local SQLite mirror, pulls from Supabase, and starts the sync
-worker. The header sync indicator shows real pending/failed/synced state from the queue.
+On boot the app initialises the local SQLite mirror, pulls from Supabase (requires a cloud
+session), and starts the sync worker. The header sync indicator shows real pending/failed/synced
+state from the queue.
+
+**First login on a fresh device:** logging in with `admin` / `admin` first tries local SQLite
+(the mirror may not have `staff_users` yet on a brand-new device). If local login fails while
+online, the app calls the `staff-auth` Edge Function, pulls `staff_users` into the local mirror,
+and retries local login. Once signed in, all POS features work offline; the Supabase Auth session
+is persisted and auto-refreshed for cloud push/pull/storage.
 
 ---
 
 ## 7. First login + make it this shop's own (all in-app, no code)
 1. Log in with **admin / admin**.
-2. Change the admin password (Settings → Users / Password).
+2. Change the admin password (Settings → Users / Password). The local hash updates in the
+   bundle write path; the cloud session is refreshed with the new password.
 3. Enter the shop's identity in-app: store name, phone, address, logo, currency, tax, invoice
    prefix, receipt layout (Settings). **All of this is runtime data — never hard-coded.**
 4. Add staff, categories, suppliers, products, customers as normal. Every write flows through
    the bundle/sync system automatically.
+5. If an existing device was already logged in before upgrading to strict Auth/RLS, its local
+   session has no cloud JWT yet: open **Settings → Cloud Sync** and use the inline
+   **Cloud sign-in required** password prompt once (or log out and log in again). Local POS and
+   the queue keep working until then; queued bundles stay `pending` and drain after sign-in.
 
 ---
 
 ## 8. Verification checklist (prove the clone works)
 - [ ] `node scripts/supabase-migrate.mjs --status` → all migrations `[x]`.
-- [ ] App boots; login `admin/admin` works.
+- [ ] Migrations applied count includes `0031_supabase_auth_strict_rls.sql`.
+- [ ] App boots; login `admin/admin` works (fresh device triggers `staff-auth` + pull).
 - [ ] Create a product (with an image) → it appears; image loads (resolves from the bucket).
 - [ ] Make a sale → stock drops, payment recorded, appears in Sales.
 - [ ] Void/refund a sale → stock restored, reversal recorded.
 - [ ] Header sync indicator shows "Synced" when idle, "Queued N" offline, drains when online.
+- [ ] Unauthenticated REST (`apikey: anon`, no auth header) to `products` / `staff_users` /
+      `rpc/apply_bundle` returns 401/403; authenticated session reads succeed and direct table
+      writes are denied (403) while `apply_bundle` succeeds.
 - [ ] `node scripts/repair-halfsaved.mjs` (dry-run) → `Total issues found: 0` on a fresh shop.
-- [ ] `npm test` → all suites pass (incl. `writeGuard`).
+- [ ] `npm test` → all suites pass (incl. `writeGuard` and `authRlsGuard`).
 
 ---
 
@@ -142,6 +184,7 @@ worker. The header sync indicator shows real pending/failed/synced state from th
 - Report only (safe): `node scripts/repair-halfsaved.mjs`
 - Apply fixes + quarantine (never silent delete): `node scripts/repair-halfsaved.mjs --apply`
 - Failed cloud pushes are shown in **Settings → Cloud Sync** with a **Retry** button.
+- Cloud sign-in status / re-auth prompt is also in **Settings → Cloud Sync**.
 
 ## 9b. Backup & Restore (Settings → Backup)
 - **Backup** = encrypted `.zpos` export of the live cloud-mirror (AES-256-GCM; staff password
@@ -150,19 +193,35 @@ worker. The header sync indicator shows real pending/failed/synced state from th
   bundle system (`atomicWrite → apply_bundle → sync`), so it reaches Supabase and every device.
   Idempotent (no duplicates on re-import); append-only rows are never edited/deleted (Rule 7).
 - The **primary backup is Supabase itself** (source of truth); `.zpos` is for offline/portable copies.
+- Cloud backups go to the private `pos-backups` bucket and require an authenticated session.
 
 ---
 
 ## 9c. Security boundary (read before going live)
-- Staff login is **app-level** (SQLite password hash compare). The client uses the Supabase
-  ANON key with no Supabase Auth user session, so single-shop business tables and the
-  `product-images` / `pos-backups` buckets are accessible to anyone holding the shipped anon key.
-- In place today: `_migrations` RLS with a `service_role`-only policy (no anon/authenticated access),
-  read-only `sequence_registry`, per-device random backup secret / user-chosen backup password,
-  and `apply_bundle` denial of infra tables. Full row-level security per staff user requires
-  migrating to Supabase Auth sessions (plan Section 6.5).
-- Never share the anon key publicly outside the app; treat the Supabase project URL+anon key
-  as shop-scoped credentials.
+- **Offline login stays local**: staff verification runs on-device against the SQLite mirror
+  `staff_users.password_hash` (PBKDF2-SHA256 100k, legacy fallbacks) so the POS works with zero
+  connectivity and local login is instant.
+- **Cloud access requires a Supabase Auth session**: the client ships only the anon key, which
+  has no schema/table/function/storage privileges after migration 0031. On login (online), the
+  `staff-auth` Edge Function verifies the same credentials against the synced cloud
+  `staff_users` hash, maps each staff row 1:1 to a deterministic
+  `staff-<staff_id>@staff.zpos.local` Auth user with a server-only derived password
+  (`HMAC-SHA256(SUPABASE_SERVICE_ROLE_KEY, ...)`), and returns session tokens. Public signups
+  are disabled (`disable_signup: true`). No service-role key ever reaches the client.
+- **RLS + write path**: business tables allow `authenticated` `SELECT` only (pull path); all
+  client writes go through the `SECURITY DEFINER` `apply_bundle` RPC (pinned search_path,
+  executed only by `authenticated`/`service_role`); direct table INSERT/UPDATE/DELETE is
+  denied. Infra tables (`_migrations`, `bundle_operations`, `repair_quarantine`,
+  `sequence_registry`) are `service_role` only. Storage buckets are `authenticated` only.
+  Local queued bundles stay `pending` while unauthenticated/offline and auth/42501 errors are
+  retried, never marked permanently failed.
+- **Shared shop staff model**: any active staff account that can log in locally becomes an
+  `authenticated` user for that shop's data (full pull + bundle push), mirroring the previous
+  single-shop permission model at the cloud boundary; RLS is per-shop, not per-role. Per-user
+  UI/RBAC permissions still apply in-app. If stricter per-staff cloud scoping is ever needed,
+  it would be a forward migration (e.g., JWT claims + row policies).
+- **Backup secrets**: per-device random secret or user-chosen backup password; never derived
+  from public identifiers.
 
 ## 10. Golden rules for every shop (AGENTS.md §1.6)
 1. **No per-shop patches.** No shop name/id/catalog/prefix/keys in source. Fixes are generic.
@@ -175,13 +234,20 @@ worker. The header sync indicator shows real pending/failed/synced state from th
 ---
 
 ## 11. Troubleshooting
-- **App can't reach cloud / 401s:** check `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY`.
+- **App can't reach cloud / 401s or 403s:** check `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY`;
+  then check whether the device has a cloud session — open **Settings → Cloud Sync** and sign in
+  with the current staff password (or log out and log in while online). On a brand-new project,
+  ensure `node scripts/supabase-migrate.mjs` completed the `auth hardening` step.
+- **`staff-auth` 401 on valid credentials:** the cloud `staff_users` row may still hold an older
+  password hash than the device (offline password change not yet pushed). Sign in online on the
+  device that changed it so the bundle pushes, or verify the row in the cloud.
+- **`staff-auth` 503 / deploy missing:** re-run `node scripts/supabase-migrate.mjs` (it
+  re-deploys the function and re-applies the auth config via Management API); confirm
+  `SUPABASE_MGMT_API_KEY` + `SUPABASE_REF`.
 - **Migration fails:** verify `SUPABASE_MGMT_API_KEY` + `SUPABASE_REF`; re-run (idempotent).
 - **Images show a placeholder:** the blob will hydrate from the bucket automatically; a
   placeholder (not a broken icon) is expected until the download completes.
 - **Duplicated/half-saved rows from an older build:** run the repair script (Section 9). Never
   fix a specific row in code (§1.6.5).
-- **Rebuild schema from scratch on an empty project:** run `supabase/MASTER_SCHEMA.sql`.
-
-## Cloud Auth & Strict RLS (0031 + `staff-auth`)
-Running `node scripts/supabase-migrate.mjs` applies all numbered migrations (including `0031_supabase_auth_strict_rls.sql`), disables public signups (`disable_signup: true`), and deploys the `staff-auth` Edge Function automatically.
+- **Rebuild schema from scratch on an empty project:** run `supabase/MASTER_SCHEMA.sql`, then
+  `node scripts/supabase-migrate.mjs` to apply auth config + deploy `staff-auth`.

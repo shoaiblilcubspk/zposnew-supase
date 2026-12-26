@@ -2,13 +2,16 @@
 
 > A self-contained, copy-into-any-project guide for the **username/password staff-account
 > auth system** used in this POS. It is **Supabase-only, cloud-direct, server-authoritative**
-> with a **local SQLite mirror + write-through sync queue**. No license keys, no P2P, no
-> Supabase-Auth user sessions — the client uses the Supabase **ANON key**, and every staff
-> credential is a **PBKDF2-SHA256 hash** stored in a synced `staff_users` table.
+> with a **local SQLite mirror + write-through sync queue**. No license keys, no P2P.
+> Offline staff login verifies **PBKDF2-SHA256 hashes** stored in the synced `staff_users`
+> table. For cloud access, the client acquires a **Supabase Auth session** through the
+> `staff-auth` Edge Function (the server verifies the same synced password hash and returns
+> session tokens); strict RLS (migration 0031) grants `authenticated` SELECT on business
+> tables and routes all writes through the `SECURITY DEFINER` `apply_bundle` RPC.
 >
 > This document covers: architecture, DB schema, crypto, the single write path (save/update),
 > **create / edit / delete / change-password / recovery**, RBAC, the React context, the
-> Supabase side (RLS + `apply_bundle` + verify), and a **step-by-step port checklist**.
+> Supabase side (Auth bridge + RLS + `apply_bundle` + verify), and a **step-by-step port checklist**.
 
 ---
 
@@ -47,8 +50,12 @@ Key decisions:
 - **One write path.** Every create/update/delete of a user goes through `insertRow`/`updateRow`
   (thin wrappers over `atomicWrite`) → local SQLite transaction + one `sync_queue` bundle →
   pushed to Supabase via the idempotent `apply_bundle` RPC. Never write `staff_users` any other way.
-- **Auth is app-level, not Supabase-Auth.** The client talks to Supabase with the ANON key and no
-  user session. RLS grants `anon` CRUD (acceptable for a single-shop product; see §11 Security).
+- **Offline auth is local; cloud sync uses a Supabase Auth session.** The local mirror remains
+  the source for instant offline login. When online, `signInCloud(username, password)` calls
+  the `staff-auth` Edge Function, which verifies the synced cloud `staff_users.password_hash`
+  server-side and returns a session for the deterministic Auth user
+  `staff-<staff_id>@staff.zpos.local`; the client stores it via `supabase.auth.setSession`.
+  The anon key alone has no data access under migration 0031 (see §11 Security).
 
 ---
 
@@ -64,11 +71,14 @@ Copy these into the new project (paths are from this repo):
 | `src/lib/auth/actor.ts` | `resolveActorName(profile)` → who-did-it string for audit rows |
 | `src/lib/services/users/userRepository.ts` | create/update/delete(disable)/list users + role/permission mapping |
 | `src/lib/permissions.ts` | RBAC matrix + `can(role, action)` |
-| `src/context/AuthContext.tsx` | React provider: `useAuth()`, session persistence |
+| `src/context/AuthContext.tsx` | React provider: `useAuth()`, session persistence, cloud session bridge |
+| `src/data/cloudAuth.ts` | `signInCloud` / `hasCloudSession` / `clearCloudSession` / `getCloudSessionInfo` |
 | `src/data/writeThrough.ts` | `insertRow` / `updateRow` / `softDeleteRow` / `atomicWrite` |
 | `src/data/localSchema.ts` | local SQLite schema + `SYNCED_TABLES` allowlist |
 | `supabase/migrations/0007_users_roles_security.sql` | cloud `roles` + `staff_users` + `audit_logs` + default admin |
-| `supabase/migrations/0008_rls_policies.sql` | RLS enable + policy for every table |
+| `supabase/migrations/0008_rls_policies.sql` | RLS enable + policy for every table (superseded by 0031) |
+| `supabase/migrations/0031_supabase_auth_strict_rls.sql` | `SECURITY DEFINER apply_bundle`, authenticated-only RLS, anon revoke |
+| `supabase/functions/staff-auth/index.ts` | Edge Function: verify staff password, provision Auth user, return session |
 
 Dependencies: `@noble/hashes` (pure-JS PBKDF2 fallback), `@supabase/supabase-js`, and your
 SQLite driver (this project uses sql.js/wasm + Capacitor/Electron native SQLite).
@@ -361,8 +371,10 @@ export function can(role: string | undefined | null, action: Permission): boolea
 
 Two enforcement layers:
 1. **App layer** — a `RequireAccess` route guard + boolean flags (UX/instant). Bypassable.
-2. **Server layer** — RPC role guards + RLS. Not bypassable. (In this single-shop build RLS is
-   permissive for `anon`; harden per §11 for multi-tenant.)
+2. **Server layer** — `authenticated`-only RLS + the `SECURITY DEFINER` `apply_bundle` RPC.
+   Not bypassable. Cloud RLS is per-shop, not per-role: any active staff account that signs in
+   gets the shop's `authenticated` data context, while per-user RBAC permissions are enforced
+   by the app layer (see §11).
 
 ```tsx
 function RequireAccess({ action, children }: { action: Permission; children: React.ReactNode }) {
@@ -388,7 +400,14 @@ const { profile, loading, isFirstLaunch,
   for the first pull of `staff_users` before showing First-Time Setup).
 - Session persistence: `localStorage['pos_active_user_id']` (+ session start). On boot it re-loads
   that user from the mirror and restores it if still `active`.
-- `signOut()` just clears the in-memory + stored session (no server call needed).
+- Login: `signInWithPin(pin, identifier)` verifies locally first (works offline). If local
+  verification fails on a fresh device (empty mirror), it calls `signInCloud(identifier, pin)`,
+  pulls `staff_users` into SQLite, then retries local login. After success it acquires/refreshes
+  the cloud session in the background, then flushes the queue and pulls.
+- `updatePassword(newPin)` resets the local hash, then re-signs cloud in the background with the
+  new password so the session stays valid.
+- `signOut()` clears the in-memory + local stored session and this device's cloud session
+  (`signOut({ scope: 'local' })`); it never revokes other devices' sessions.
 
 ---
 
@@ -396,7 +415,9 @@ const { profile, loading, isFirstLaunch,
 
 ### 8.1 How a write reaches the cloud
 1. `insertRow`/`updateRow` → local SQLite commit + one `sync_queue` bundle (`operation_id`).
-2. Sync worker calls `supabase.rpc('apply_bundle', { ...bundle })`.
+2. The sync worker requires an authenticated cloud session (`hasCloudSession()`); if absent it
+   leaves bundles `pending` (no error, no data loss). Once signed in, it calls
+   `supabase.rpc('apply_bundle', { ...bundle })` with the session JWT.
 3. `apply_bundle` runs in **one Postgres transaction**, is **idempotent on `operation_id`** (a
    replay returns the original stored result instead of duplicating), and bumps `updated_at` via
    the `set_updated_at` trigger (server clock = authoritative pull cursor).
@@ -404,18 +425,28 @@ const { profile, loading, isFirstLaunch,
    device on boot / interval / focus / reconnect, so a user created on Device A appears on Device B.
 
 #### 8.2 RLS + Supabase Auth — `supabase/migrations/0031_supabase_auth_strict_rls.sql`
-Every public table has RLS **enabled** with explicit policies scoped to `authenticated` for
-business tables (and `service_role` only for internal infra tables `_migrations`,
-`bundle_operations`, `repair_quarantine`, `sequence_registry`). Direct table mutations from
-client roles are revoked — all client writes go through the `SECURITY DEFINER`
-`public.apply_bundle` RPC after the client signs into a Supabase Auth session via the
-`staff-auth` Edge Function (`src/data/cloudAuth.ts`). Local/offline staff login continues to
-verify local `staff_users.password_hash` directly in SQLite.
+Every public table has RLS **enabled** with explicit policies: business tables grant
+`SELECT` to `authenticated` only; infrastructure tables `_migrations`, `bundle_operations`,
+`repair_quarantine`, `sequence_registry` are `service_role` only (no client grants/policies).
+All `anon` schema/table/sequence/function privileges and policies are revoked, and default
+privileges are closed for future objects. Direct table mutations from client roles are revoked —
+all client writes go through the `SECURITY DEFINER` `public.apply_bundle` RPC with
+`search_path = public, pg_temp` (EXECUTE granted to `authenticated` and `service_role` only),
+after the client signs into a Supabase Auth session via the `staff-auth` Edge Function
+(`src/data/cloudAuth.ts`). Storage policies for `product-images` and `pos-backups` are
+`authenticated` only. Local/offline staff login continues to verify local
+`staff_users.password_hash` directly in SQLite.
 
 ```sql
-alter table public.staff_users enable row level security;
-create policy staff_users_all_access on public.staff_users
-  for all to anon, authenticated using (true) with check (true);
+-- representative shape (per business table):
+revoke all on all tables in schema public from anon;
+revoke all on all tables in schema public from authenticated;
+grant select on table public.staff_users to authenticated;
+create policy authenticated_read on public.staff_users
+  for select to authenticated using (true);
+
+revoke all on function public.apply_bundle(text, text, jsonb) from public;
+grant execute on function public.apply_bundle(text, text, jsonb) to authenticated;
 ```
 
 ### 8.3 Verify the cloud is correct
@@ -423,10 +454,19 @@ create policy staff_users_all_access on public.staff_users
 -- default admin present & hashed (never plaintext)
 select username, role, is_active, left(password_hash, 20) || '…' as hash from public.staff_users;
 
--- no RLS-on table is missing a policy (must return zero rows)
+-- no public table is missing RLS or a policy (must return zero rows)
 select c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
-where n.nspname='public' and c.relkind='r' and c.relrowsecurity
-  and not exists (select 1 from pg_policy p where p.polrelid=c.oid);
+where n.nspname='public' and c.relkind='r' and (not c.relrowsecurity
+  or not exists (select 1 from pg_policy p where p.polrelid=c.oid));
+
+-- anon must have zero public table grants and zero policies (all results 0)
+select count(*) from information_schema.role_table_grants
+where grantee='anon' and table_schema='public';
+select count(*) from pg_policies where 'anon' = any(roles);
+
+-- apply_bundle must be SECURITY DEFINER (prosecdef = true)
+select p.prosecdef from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+where n.nspname='public' and p.proname='apply_bundle';
 
 -- cross-device: create a user on Device A, then on Device B:
 select username, updated_at from public.staff_users order by updated_at desc;
@@ -438,22 +478,28 @@ select username, updated_at from public.staff_users order by updated_at desc;
 
 1. **Install deps:** `@noble/hashes`, `@supabase/supabase-js`, your SQLite driver.
 2. **Copy files** from §1 (keep relative paths or fix imports): `pinCrypto.ts`, `localAuthService.ts`,
-   `recoveryService.ts`, `actor.ts`, `userRepository.ts`, `permissions.ts`, `AuthContext.tsx`, and the
-   write/sync layer (`writeThrough.ts`, `syncQueue.ts`, `syncWorker.ts`, `pullSync.ts`, `localDb.ts`,
-   `localSchema.ts`) — or your project's equivalent write-through + mirror layer.
-3. **Cloud schema:** add migrations `0007` (roles + staff_users + audit_logs + default admin) and
-   `0008` (RLS). Ensure a `set_updated_at()` trigger function exists. Ensure the `apply_bundle` RPC
-   (idempotent on `operation_id`) exists — this is the generic bundle applier the sync worker calls.
+   `recoveryService.ts`, `actor.ts`, `userRepository.ts`, `permissions.ts`, `AuthContext.tsx`,
+   `cloudAuth.ts`, and the write/sync layer (`writeThrough.ts`, `syncQueue.ts`, `syncWorker.ts`,
+   `pullSync.ts`, `localDb.ts`, `localSchema.ts`) — or your project's equivalent write-through +
+   mirror layer.
+3. **Cloud schema + auth:** add migrations `0007` (roles + staff_users + audit_logs + default admin),
+   `0008` (RLS) and `0031` (`SECURITY DEFINER` `apply_bundle`, `authenticated`-only RLS/policies,
+   `anon` revoke, storage policies). Ensure `set_updated_at()` exists. Deploy
+   `supabase/functions/staff-auth/index.ts` and disable public signups (the repo's
+   `scripts/supabase-migrate.mjs` does both automatically via the Management API).
 4. **Local schema:** add the `staff_users` (+ `roles`, `audit_logs`) CREATE TABLE to `localSchema.ts`
    and add `'staff_users'`,`'roles'`,`'audit_logs'` to `SYNCED_TABLES`.
-5. **Env:** put `SUPABASE_URL` + ANON key in `.env.local`. Run the migrations
-   (`node scripts/supabase-migrate.mjs` or Supabase CLI).
+5. **Env:** put `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY` in `.env.local`, plus management
+   credentials for provisioning. Run `node scripts/supabase-migrate.mjs` (idempotent; also applies
+   auth config + deploys `staff-auth`).
 6. **Wire the UI:** wrap the app in `<AuthProvider>`; render a login screen calling
    `signInWithPin`; gate routes with `RequireAccess` + `can()`; build a Users screen calling
-   `createUser`/`updateUser`/`setUserStatus`/`resetUserPin`.
+   `createUser`/`updateUser`/`setUserStatus`/`resetUserPin`; surface a cloud sign-in prompt when
+   `hasCloudSession()` is false.
 7. **Verify:** boot → default `admin`/`admin` logs in → create a user → it appears on a second
    device after pull → change its PIN → old PIN rejected, new PIN accepted → disable it → it can no
-   longer log in. Run §8.3 SQL checks.
+   longer log in. Also verify anon REST is rejected (401/403) and authenticated reads/`apply_bundle`
+   succeed. Run §8.3 SQL checks.
 
 ---
 
@@ -472,17 +518,25 @@ select username, updated_at from public.staff_users order by updated_at desc;
 
 ## 11. Security notes (important)
 
-- This is a **single-shop** design: RLS grants the ANON key full CRUD, so anyone with the shipped
-  ANON key can read/write these tables. That is acceptable **only** for single-tenant installs.
-- **Hardening for multi-tenant / stricter deployments:** move to real **Supabase Auth** device
-  sessions, revoke `anon`, and tighten policies to `auth.role() = 'authenticated'` (and per-tenant
-  `tenant_id = auth.jwt() ->> 'tenant_id'`). The auth logic above (PBKDF2, staff_users, RBAC) stays
-  the same; only the transport/RLS changes.
+- **Offline auth stays local**: login verifies `staff_users.password_hash` in SQLite, so the POS
+  is fully usable offline. The local mirror is protected by OS/device controls; treat a device
+  as trusted shop hardware.
+- **Cloud access requires a Supabase Auth session**: the shipped anon key has zero schema, table,
+  function, or storage privileges under migration 0031. `staff-auth` verifies the synced cloud
+  `staff_users.password_hash` server-side, provisions/matches the deterministic
+  `staff-<staff_id>@staff.zpos.local` Auth user with a server-only derived password
+  (`HMAC-SHA256(SUPABASE_SERVICE_ROLE_KEY, "zaynahs-pos:staff-auth:<staff_id>")`), and returns
+  session tokens. Public signups are disabled; the service-role key never reaches the client.
+- **RLS is per-shop, not per-role**: any active staff account with valid credentials gets an
+  `authenticated` session that can SELECT all business tables and push bundles (the prior
+  single-shop model at the cloud boundary). Per-user permissions remain enforced in-app. For
+  stricter per-role or multi-tenant cloud isolation, add JWT claims + forward row policies in a
+  new numbered migration; the PBKDF2/staff_users/RBAC logic above stays the same.
+- **Writes only via `apply_bundle`**: business tables have no INSERT/UPDATE/DELETE grants or
+  policies for client roles; infra tables are `service_role` only; storage buckets are
+  `authenticated` only.
+- **Auth errors are retryable**: missing session/401/403/42501 never parks a bundle as
+  permanently failed; queued bundles stay `pending`/`error` and drain after cloud sign-in.
 - PBKDF2 100k/SHA-256 is a reasonable local KDF; raise iterations for higher-value deployments.
 - The emergency recovery **code hash** is device-local (`localStorage`) by design; treat the
   printed recovery code like a master key.
-```
-
-## Supabase Auth Session Bridge & Strict RLS (0031)
-- Migration `0031_supabase_auth_strict_rls.sql` revokes `anon` privileges/policies, enforces `authenticated` reads + `SECURITY DEFINER` `apply_bundle` writes, and restricts infrastructure tables to `service_role`.
-- Edge Function `staff-auth` verifies `staff_users.password_hash` server-side and returns session tokens for `src/data/cloudAuth.ts`.

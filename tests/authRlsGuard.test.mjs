@@ -89,6 +89,8 @@ function freshDb() {
 
 async function main() {
   console.log('Auth & Strict RLS Guard Tests');
+  process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
+  process.env.VITE_SUPABASE_ANON_KEY = 'anon-test-key';
   setOnline(true);
 
   // 1. Fake client without .auth is allowed for unit tests; auth client without session returns false
@@ -142,6 +144,33 @@ async function main() {
   const offlineAuth = await signInCloud('admin', 'admin');
   assert(offlineAuth.ok === false && offlineAuth.reason === 'offline', 'offline signInCloud cleanly returns offline reason');
   setOnline(true);
+
+  // 4b. staff-auth 401 maps to invalid_credentials; success stores the returned session
+  let storedSession = null;
+  setSupabaseForTesting({
+    functions: {
+      invoke: async () => ({ data: null, error: { message: 'Invalid credentials', context: { status: 401 } } }),
+    },
+    auth: { getSession: async () => ({ data: { session: storedSession }, error: null }) },
+  });
+  const badAuth = await signInCloud('admin', 'wrong');
+  assert(badAuth.ok === false && badAuth.reason === 'invalid_credentials', '401 from staff-auth maps to invalid_credentials');
+
+  setSupabaseForTesting({
+    functions: {
+      invoke: async () => ({ data: { access_token: 'access-1', refresh_token: 'refresh-1' }, error: null }),
+    },
+    auth: {
+      getSession: async () => ({ data: { session: storedSession }, error: null }),
+      setSession: async ({ access_token, refresh_token }) => {
+        storedSession = { access_token, refresh_token };
+        return { data: { session: storedSession }, error: null };
+      },
+    },
+  });
+  const goodAuth = await signInCloud('admin', 'admin');
+  assert(goodAuth.ok === true && storedSession?.access_token === 'access-1', 'staff-auth success stores cloud session');
+  assert((await hasCloudSession()) === true, 'stored cloud session passes hasCloudSession()');
 
   // 5. Migration 0031, staff-auth Edge Function, and clone scripts exist & enforce authenticated RLS
   const m0031 = fs.readFileSync('supabase/migrations/0031_supabase_auth_strict_rls.sql', 'utf8');

@@ -12,10 +12,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 let clientInstance: SupabaseClient | null = null;
 
 function readEnv(key: string): string | undefined {
-  if (typeof import.meta !== 'undefined' && (import.meta as any).env) {
-    return (import.meta as any).env[key];
-  }
-  if (typeof process !== 'undefined' && process.env) {
+  const metaEnv = typeof import.meta !== 'undefined' ? (import.meta as any).env : undefined;
+  if (metaEnv && metaEnv[key]) return metaEnv[key];
+  if (typeof process !== 'undefined' && process.env && process.env[key]) {
     return process.env[key];
   }
   return undefined;

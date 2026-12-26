@@ -2112,7 +2112,7 @@ create or replace function public.apply_bundle(
 language plpgsql
 security definer
 set search_path = public, pg_temp
-as $
+as $$
 declare
   v_denied text[] := array['bundle_operations','repair_quarantine','_migrations','sync_pull_cursor','sync_queue','sequence_registry'];
   v_append_only text[] := array[

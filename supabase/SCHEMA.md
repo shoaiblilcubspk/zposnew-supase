@@ -6,6 +6,13 @@
 > [`migrations/`](./migrations) and are applied in numeric order by
 > `scripts/supabase-migrate.mjs`.
 
+> **Current auth/RLS boundary (migration 0031):** `anon` schema/table/sequence/function/storage
+> access is revoked; business tables allow `authenticated` `SELECT` only; all client writes go
+> through the `SECURITY DEFINER` `apply_bundle` RPC; infra tables (`_migrations`,
+> `bundle_operations`, `repair_quarantine`, `sequence_registry`) are `service_role` only;
+> storage buckets are `authenticated` only; the `staff-auth` Edge Function mints the session
+> from the synced `staff_users` PBKDF2 hash while local/offline login stays unchanged.
+
 ## Architecture rules recap (AGENTS.md Section 0)
 - Supabase is the **single source of truth**. No P2P.
 - **snake_case** everywhere (DB, payloads, local mirror).
@@ -96,26 +103,29 @@
   **Seeded default admin** (`admin`/`admin`) as a normal editable row.
 - **audit_logs** (APPEND-ONLY): user_id, device_id, action, entity_type, entity_id, details.
 
-### Phase 8 — RLS (0008)
-- RLS enabled on all 24 app tables; each has one `*_all_access` policy for `anon`,
-  `authenticated` (`using (true) with check (true)`). Service role bypasses RLS for sync jobs.
-- ⚠️ Single-shop model: staff auth is app-level, so the client uses the ANON key (no per-user
-  Supabase Auth session). Anyone with the shipped anon key can read/write. Hardening path =
-  device-level Supabase Auth (Section 6.5) to allow revocation + tighter policies.
+### Phase 8 — RLS (0008, superseded by 0031)
+- RLS enabled on all app tables. The original `*_all_access` policies for `anon` +
+  `authenticated` were **removed by migration 0031**: business tables now have a
+  `authenticated_read` SELECT policy + SELECT grant, with all writes through the
+  `SECURITY DEFINER` `apply_bundle` RPC. `anon` has no grants or policies anywhere.
+- Cloud authentication is a Supabase Auth session minted by the `staff-auth` Edge Function
+  from the synced `staff_users` PBKDF2 hash; local/offline login still verifies in SQLite.
 
-### Phase 9 — Storage (0009)
-- Bucket **product-images** (private) with `anon/authenticated` RLS policies scoped to the
-  bucket. RPC EXECUTE granted to `anon, authenticated`.
+### Phase 9 — Storage (0009, tightened by 0031)
+- Bucket **product-images** (private) with `authenticated`-only RLS policies scoped to the
+  bucket. The old `anon` access and direct `next_invoice_number` / `create_sale_atomic` client
+  EXECUTE grants were revoked by 0031.
 
-### Atomic Action Bundles (0013)
+### Atomic Action Bundles (0013, secured by 0031)
 - **bundle_operations** (idempotency ledger): `operation_id` (PK), `action`, `result` (jsonb),
-  `created_at`. RLS enabled with an `anon/authenticated` all-access policy.
+  `created_at`. RLS enabled; `service_role`-only policy + grants after 0031 (no client access).
 - **apply_bundle(p_operation_id text, p_action text, p_rows jsonb) → jsonb**: applies a whole
   Atomic Action Bundle (AGENTS.md §1.5) in ONE transaction. Replays return the stored result
   (idempotent on `operation_id`). Per row: `delete` → DELETE by id; append-only table → INSERT
   … ON CONFLICT (operation_id) DO NOTHING (Rule 7); non-additive → INSERT … ON CONFLICT (id)
   DO UPDATE. Any row error rolls back the whole bundle → zero partial cloud rows. Table name is
-  allowlist-checked against the 34 synced tables. EXECUTE granted to `anon, authenticated`.
+  allowlist-checked against the 34 synced tables. Since 0031 it is `SECURITY DEFINER` with
+  `search_path = public, pg_temp` and EXECUTE granted only to `authenticated` + `service_role`.
 - **0014**: delete op casts `id::text = $1` so it works for uuid and text primary keys
   (fixes SQLSTATE 42883 "uuid = text").
 - **0016**: INSERT lists ONLY the payload's columns (`insert (cols) select cols from
@@ -140,7 +150,8 @@
 ### Integration settings + future-proof apply_bundle (0020 → 0022)
 - **integration_settings** (generic key/value): `id`, `operation_id`, `key_name` (unique),
   `key_value`, `metadata`, `updated_by`, `created_at`, `updated_at`. Holds third-party keys
-  (e.g. Pexels `key_name='pexels_api_key'`), synced to all devices; single-shop anon policy.
+  (e.g. Pexels `key_name='pexels_api_key'`), synced to all devices; readable by
+  `authenticated` only and writable only via `apply_bundle` (0031).
 - **apply_bundle (0021)** is now future-proof: instead of a hardcoded table allowlist it accepts
   any EXISTING `public` table except an infra deny-list (bundle_operations, repair_quarantine,
   _migrations, sync_pull_cursor, sync_queue). A new synced table works through bundles with no
@@ -205,30 +216,17 @@
     without internet; queued local bundles wait cleanly when unauthenticated/offline and drain
     once a session is established.
 
-### Supabase Auth Bridge + Strict Authenticated RLS (0031)
-- **staff-auth Edge Function**: verifies staff password against cloud \`staff_users\` PBKDF2 hash and issues Supabase Auth session tokens for cloud push/pull/storage while keeping local SQLite login offline-ready.
-- **apply_bundle (0031)**: runs as \`SECURITY DEFINER\` with pinned \`search_path = public, pg_temp\`, granted only to \`authenticated\` and \`service_role\`.
-- **Strict RLS & privileges (0031)**: revokes \`anon\` table/sequence/function/schema privileges and policies across public tables and storage buckets (\`product-images\`, \`pos-backups\`); business tables allow \`authenticated\` read + bundle writes, while infrastructure tables are restricted to \`service_role\`.
-
-### Supabase Auth sessions + strict authenticated-only RLS (0031) — AGENTS.md §1.6 / Rule 5
-- **Supabase Auth (`staff-auth` Edge Function + `cloudAuth.ts`)**: offline local staff login
-  (`staff_users.password_hash` PBKDF2) remains unchanged; when online, staff credentials are
-  verified server-side against `staff_users` and mapped to a Supabase Auth session
-  (`authenticated` JWT) so cloud push/pull/storage work without exposing `anon` table access.
-- **Migration `0031_supabase_auth_strict_rls.sql`**: makes `apply_bundle` `SECURITY DEFINER`
-  (pinned `search_path = public, pg_temp`), revokes `anon` schema/table/sequence/function
-  privileges and future default grants, removes permissive `anon` policies, restricts business
-  tables to `authenticated` `SELECT` (all client writes go through `apply_bundle`), locks infra
-  tables (`_migrations`, `bundle_operations`, `repair_quarantine`, `sequence_registry`) to
-  `service_role`, and restricts `product-images` + `pos-backups` storage policies to
-  `authenticated`.
-- **Automated provisioning (`scripts/supabase-migrate.mjs` + `scripts/setup-supabase.mjs`)**:
-  disables public signups via Management API auth config and deploys `staff-auth` automatically
-  so fresh clones get the complete hardened setup without manual dashboard steps.
+#### Auto-provisioning for clone-ready auth
+- `scripts/supabase-migrate.mjs` applies **0031**, then patches Supabase Auth config via the
+  Management API (`disable_signup: true`, email sign-in enabled, anonymous sign-in disabled) and
+  deploys `supabase/functions/staff-auth/index.ts` (`verify_jwt: false`). A fresh clone needs
+  only `.env.local` + the migration command — zero dashboard clicks.
+- `scripts/setup-supabase.mjs` provisions the private `pos-backups` bucket with
+  `authenticated`-only policies before running the migration runner.
 
 ### Repair safety net (0015)
 - **repair_quarantine**: `id`, `table_name`, `row_id`, `payload` (jsonb), `reason`, `created_at`.
-  RLS enabled with `anon/authenticated` all-access. `scripts/repair-halfsaved.mjs` moves
+  RLS enabled; `service_role`-only policy/grants since 0031. `scripts/repair-halfsaved.mjs` moves
   orphaned rows here (payload preserved) before removing them from live tables — nothing is
   ever silently deleted. Missing INITIAL/OUT ledger rows are reconstructed rather than
   quarantined. Supabase is the source of truth; the local SQLite mirror re-pulls after repair.

@@ -157,10 +157,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await resetUserPin(profile.id, newPin);
     const loginId = profile.username || profile.email || profile.id;
     if (loginId) {
-      const res = await signInCloud(loginId, newPin).catch(() => null);
-      if (res?.ok) {
-        await flushQueue().catch(() => {});
-        await pullNow().catch(() => {});
+      // Push the new hash first (using the still-valid session) so the cloud verification
+      // and the refreshed session both use the new password. Offline / no session: the local
+      // hash is already updated and the bundle waits; cloud sync resumes after a signed-in push.
+      await flushQueue().catch(() => {});
+      if (await hasCloudSession()) {
+        const res = await signInCloud(loginId, newPin).catch(() => null);
+        if (res?.ok) await pullNow().catch(() => {});
       }
     }
     sonner.success('Password updated successfully.');
