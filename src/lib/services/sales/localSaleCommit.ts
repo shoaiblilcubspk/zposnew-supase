@@ -118,6 +118,7 @@ export async function commitLocalSale(
   // 2. Line items + inventory OUT ledger (append-only). Read current ledger state UP FRONT
   //    (before any write) and compute the new stock cache in-memory from the deltas.
   const stockDelta = new Map<string, number>();     // productId -> net qty change this sale
+  const variantDelta = new Map<string, { productId: string; variantId: string; delta: number }>();
   const baselineByProduct = new Map<string, number>();
   const productMeta = new Map<string, { tracked: boolean; name: string }>();
   const loadMeta = async (productId: string, fallbackName: string) => {
@@ -214,6 +215,12 @@ export async function commitLocalSale(
       ops.push(buildInventoryLedgerOp(outRec));
       ledgerRecords.push(outRec);
       stockDelta.set(item.productId, (stockDelta.get(item.productId) ?? 0) + ledgerQty);
+      if (item.variantId) {
+        const vkey = `${item.productId}|${item.variantId}`;
+        const cur = variantDelta.get(vkey) || { productId: item.productId, variantId: item.variantId, delta: 0 };
+        cur.delta += ledgerQty;
+        variantDelta.set(vkey, cur);
+      }
     }
   }
 
@@ -235,6 +242,76 @@ export async function commitLocalSale(
       throw new Error(`Insufficient stock for "${name}" (available ${existingSum}).`);
     }
     ops.push({ table: 'products', op: 'update', id: prodId, patch: { stock: nextStock } });
+  }
+
+  // 2b. Variant-level stock cache + history (variant_data_json, product_variants, variant_stock_history).
+  if (variantDelta.size > 0) {
+    const variantProductIds = [...new Set([...variantDelta.values()].map(v => v.productId))];
+    const variantRows = await localQuery<{ id: string; product_id: string; variant_data_json?: string | null }>(
+      `SELECT id, product_id, variant_data_json FROM products WHERE id IN (${variantProductIds.map(() => '?').join(',')});`,
+      variantProductIds
+    );
+    const variantRowById = new Map<string, { variant_data_json?: string | null }>(
+      (variantRows || []).map((r) => [String(r.id), r])
+    );
+    const updatedVariantDataByProduct = new Map<string, Array<Record<string, unknown>>>();
+    const variantBalanceByKey = new Map<string, number>();
+
+    for (const v of variantDelta.values()) {
+      const row = variantRowById.get(v.productId);
+      let list: Array<Record<string, unknown>> = updatedVariantDataByProduct.get(v.productId) || [];
+      if (!list.length) {
+        try { list = row?.variant_data_json ? JSON.parse(String(row.variant_data_json)) : []; }
+        catch { list = []; }
+      }
+      const idx = list.findIndex((vd) => String(vd?.id) === v.variantId);
+      const prevStock = idx >= 0 ? Number(list[idx].stock ?? 0) : 0;
+      const nextStock = prevStock + v.delta;
+      variantBalanceByKey.set(`${v.productId}|${v.variantId}`, nextStock);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], stock: nextStock };
+      }
+      updatedVariantDataByProduct.set(v.productId, list);
+    }
+
+    for (const [productId, list] of updatedVariantDataByProduct) {
+      ops.push({
+        table: 'products', op: 'update', id: productId,
+        patch: { variant_data_json: list.length > 0 ? JSON.stringify(list) : null },
+      });
+    }
+
+    for (const v of variantDelta.values()) {
+      const balance = variantBalanceByKey.get(`${v.productId}|${v.variantId}`) ?? 0;
+      const pv = await localQueryOne<{ stock: number }>(
+        `SELECT stock FROM product_variants WHERE id = ? AND product_id = ?;`,
+        [v.variantId, v.productId]
+      );
+      if (pv) {
+        ops.push({
+          table: 'product_variants', op: 'update', id: v.variantId,
+          patch: { stock: balance, updated_at: new Date(now).toISOString() },
+        });
+      }
+      ops.push({
+        table: 'variant_stock_history', op: 'insert',
+        row: {
+          id: safeRandomUUID(),
+          operation_id: safeRandomUUID(),
+          product_id: v.productId,
+          variant_id: v.variantId,
+          variant_label: null,
+          change_qty: v.delta,
+          type: v.delta < 0 ? 'sale' : 'return',
+          reference_id: id,
+          note: `Sale: ${sale.invoiceNumber}`,
+          balance_after: balance,
+          cashier_name: actorName,
+          cashier_id: actorId || null,
+          created_at: new Date(now).toISOString(),
+        },
+      });
+    }
   }
 
   // 3. Payment record(s) (append-only). Per-mode totals derive from SUM(payments.amount).
