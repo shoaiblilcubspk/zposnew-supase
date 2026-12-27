@@ -61,7 +61,12 @@
       "android/build/**",
       "ios/App/build/**",
       "release-installers/**",
-      "release-output/**"
+      "release-output/**",
+      ".kilo/**",
+      ".vscode/**",
+      "ios/App/App/public/**",
+      "android/app/src/main/assets/public/**",
+      "*.tsbuildinfo"
     ]
   },
   "permissions": [
