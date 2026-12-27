@@ -288,7 +288,8 @@ export function useCheckoutPayment({
       onComplete(savedSale);
       setShowReceipt(true);
     } catch (error: any) {
-      sonner.error(error.message || 'Payment processing failed. Please try again.');
+      console.error('[checkout] payment/confirm failed:', error);
+      sonner.error(error?.message || 'Payment processing failed. Please try again.');
     }
   });
 

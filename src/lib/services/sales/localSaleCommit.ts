@@ -14,7 +14,7 @@
 
 import { Sale } from '../../../types';
 import { safeRandomUUID } from '../../crypto/uuid';
-import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
+import { localQuery, localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { getCurrentActor } from '../../auth/actor';
 import {
   buildInventoryLedgerOp, dispatchInventoryTxEvent, type InventoryTxRecord,

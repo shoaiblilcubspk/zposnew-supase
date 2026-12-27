@@ -14,6 +14,16 @@ import { initClickOriginSystem } from './shared/ui/clickOrigin';
 initPwaAutoReload();
 initClickOriginSystem();
 
+// Strict rule: every runtime error must be recorded in console (never swallowed silently).
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', (event) => {
+    console.error('[global-error]', event.error || event.message, event.filename || '', event.lineno || '');
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    console.error('[unhandled-rejection]', event.reason);
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <BrowserRouter future={{ v7_relativeSplatPath: true, v7_startTransition: true }}>
     <App />
