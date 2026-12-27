@@ -120,13 +120,14 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
   const childVariations = product.productType === 'variable'
     ? appProducts.filter(p => p.parentId === product.id && p.productType === 'variation')
     : [];
+  const hasChildVariations = product.productType === 'variable' && childVariations.length > 0;
 
   if (!isOpen) return null;
 
   const handleConfirm = () => {
     let overrideProduct: Product | undefined;
 
-    if (product.productType === 'variable') {
+    if (hasChildVariations) {
       overrideProduct = childVariations.find(c => c.id === selectedVariationChildId);
       if (!overrideProduct) return;
     } else if (product.variants && product.variants.length > 0) {
@@ -144,7 +145,7 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
     let selectedVariantId: string | undefined;
     let selectedVariantLabel: string | undefined;
     let matchedVariantImage: string | undefined;
-    if (variantString && enrichedProduct.variantData && enrichedProduct.variantData.length > 0 && product.productType !== 'variable') {
+    if (variantString && enrichedProduct.variantData && enrichedProduct.variantData.length > 0 && !hasChildVariations) {
       const norm = (v: unknown) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
       const selectedParts = variantString.split(',').map(s => norm(s));
       const findMatch = () => enrichedProduct.variantData!.find(vd => {
@@ -171,10 +172,13 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
         selectedVariantId = matchingVariant.id;
         selectedVariantLabel = matchingVariant.cardTitle || variantString;
         matchedVariantImage = matchingVariant.imageUrl;
-        if (matchedVariantImage) {
-          overrideProduct = { ...(overrideProduct || product), image: matchedVariantImage };
-        } else if (matchingVariant.priceOverride !== undefined) {
-          overrideProduct = { ...(overrideProduct || product), price: matchingVariant.priceOverride };
+        if (matchedVariantImage || matchingVariant.priceOverride !== undefined || matchingVariant.cost !== undefined) {
+          overrideProduct = {
+            ...(overrideProduct || product),
+            ...(matchedVariantImage ? { image: matchedVariantImage } : {}),
+            ...(matchingVariant.priceOverride !== undefined ? { price: Number(matchingVariant.priceOverride) } : {}),
+            ...(matchingVariant.cost !== undefined ? { cost: Number(matchingVariant.cost) } : {}),
+          };
         }
       }
     }
@@ -190,7 +194,7 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
   };
 
   const isFormValid = () => {
-    if (product.productType === 'variable') {
+    if (hasChildVariations) {
       if (!selectedVariationChildId) return false;
       const child = childVariations.find(c => c.id === selectedVariationChildId);
       if (child?.trackInventory && child.stock <= 0) return false;
@@ -214,7 +218,7 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
   let basePrice = product.price;
   let matchingVariant: (typeof product.variantData)[number] | undefined;
 
-  if (product.productType === 'variable' && selectedVariationChildId) {
+  if (hasChildVariations && selectedVariationChildId) {
     const child = childVariations.find(c => c.id === selectedVariationChildId);
     if (child) basePrice = child.price;
   } else if (variantString && enrichedProduct.variantData && enrichedProduct.variantData.length > 0) {
@@ -246,7 +250,7 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
     totalPrice += item.subtotal;
   });
 
-  const isVariantOutOfStock = product.productType === 'variable'
+  const isVariantOutOfStock = hasChildVariations
     ? Boolean(childVariations.find(c => c.id === selectedVariationChildId)?.trackInventory && (childVariations.find(c => c.id === selectedVariationChildId)?.stock ?? 0) <= 0)
     : Boolean(matchingVariant && !product.isService && ((Number.isFinite(Number(matchingVariant.stock)) && Number(matchingVariant.stock) <= 0) || matchingVariant.active === false));
 
