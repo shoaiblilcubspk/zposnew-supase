@@ -70,6 +70,8 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL, color TEXT, icon TEXT, active INTEGER NOT NULL DEFAULT 1,
+    slug TEXT, parent_id TEXT, sort_order INTEGER NOT NULL DEFAULT 0,
+    description TEXT, image_url TEXT, deleted_at TEXT,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
   );`,
 
@@ -92,6 +94,8 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
     is_service INTEGER NOT NULL DEFAULT 0, require_serial INTEGER NOT NULL DEFAULT 0,
     product_type TEXT NOT NULL DEFAULT 'simple', variants_json TEXT, variant_data_json TEXT,
     product_addons_json TEXT, topping_ids_json TEXT, expiry_date TEXT, expiry_alert_days INTEGER NOT NULL DEFAULT 90,
+    description TEXT, short_description TEXT, compare_price REAL, tags_json TEXT,
+    store_slug TEXT, sync_version INTEGER NOT NULL DEFAULT 1, deleted_at TEXT,
     active INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
   );`,
@@ -104,9 +108,21 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
     product_id TEXT NOT NULL, name TEXT NOT NULL, sku TEXT, barcode TEXT,
     cost_price REAL, retail_price REAL, stock REAL NOT NULL DEFAULT 0,
+    color TEXT, size TEXT, material TEXT, custom_option TEXT, custom_value TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0, image_url TEXT, image_hash TEXT,
+    inventory_threshold INTEGER NOT NULL DEFAULT 0, deleted_at TEXT,
     active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_variants_product ON product_variants(product_id);`,
+  `CREATE TABLE IF NOT EXISTS product_categories (
+    id TEXT PRIMARY KEY, product_id TEXT NOT NULL, category_id TEXT NOT NULL,
+    is_primary INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_product_categories_product ON product_categories(product_id);`,
+  `CREATE TABLE IF NOT EXISTS variant_presets (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, options_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );`,
 
   // ---- product_images ----
   `CREATE TABLE IF NOT EXISTS product_images (
@@ -404,6 +420,29 @@ export const LOCAL_SCHEMA_MIGRATIONS: string[] = [
   `ALTER TABLE purchase_records ADD COLUMN reference_id TEXT`,
   `ALTER TABLE price_history ADD COLUMN actor_id TEXT`,
   `ALTER TABLE variant_stock_history ADD COLUMN cashier_id TEXT`,
+  `ALTER TABLE products ADD COLUMN description TEXT`,
+  `ALTER TABLE products ADD COLUMN short_description TEXT`,
+  `ALTER TABLE products ADD COLUMN compare_price REAL`,
+  `ALTER TABLE products ADD COLUMN tags_json TEXT`,
+  `ALTER TABLE products ADD COLUMN store_slug TEXT`,
+  `ALTER TABLE products ADD COLUMN sync_version INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE products ADD COLUMN deleted_at TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN color TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN size TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN material TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN custom_option TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN custom_value TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE product_variants ADD COLUMN image_url TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN image_hash TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN inventory_threshold INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE product_variants ADD COLUMN deleted_at TEXT`,
+  `ALTER TABLE categories ADD COLUMN slug TEXT`,
+  `ALTER TABLE categories ADD COLUMN parent_id TEXT`,
+  `ALTER TABLE categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE categories ADD COLUMN description TEXT`,
+  `ALTER TABLE categories ADD COLUMN image_url TEXT`,
+  `ALTER TABLE categories ADD COLUMN deleted_at TEXT`,
 ];
 
 /** All synced table names (used by the pull side of the sync engine). */
