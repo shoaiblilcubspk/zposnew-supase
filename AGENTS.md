@@ -39,3 +39,5 @@ Full binding manual: `docs/AGENTS_FULL.md` — read only when needed.
 - One focused tool call at a time; no broad repo scans; no subagents unless explicitly requested.
 - Prefer targeted reads (offset/limit) and small diffs; use `git diff --stat` instead of full diffs.
 - Cache-friendly: keep related follow-ups in the same session (stable prefix); start a new session for unrelated tasks; do not re-paste large files.
+
+- DB usage MUST be need-based and optimized: no unnecessary/extra queries, writes, polls, or full-table scans; batch/aggregate reads, debounce/dedupe outbox events, reuse cached data, and only touch rows/tables required by the task.
