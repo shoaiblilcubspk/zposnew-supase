@@ -68,6 +68,26 @@ Deno.serve(async (req) => {
   } catch {
     return json({ error: 'Invalid JSON' }, 400);
   }
+  if (body.action === 'set') {
+    const stock = Number((body as { stock?: unknown }).stock);
+    const storeProductId = (body as { store_product_id?: string }).store_product_id;
+    if (!storeProductId || !body.operation_id || !Number.isFinite(stock) || stock < 0) {
+      return json({ error: 'store_product_id, stock and operation_id required' }, 400);
+    }
+    const setRes = await rest('rpc/store_variant_stock_set', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_store_product_id: storeProductId,
+        p_store_variant_id: (body as { store_variant_id?: string | null }).store_variant_id || null,
+        p_stock: stock,
+        p_operation_id: body.operation_id,
+      }),
+    });
+    const setText = await setRes.text();
+    if (!setRes.ok) return json({ error: 'POS stock set failed', detail: setText.slice(0, 400) }, 500);
+    try { return json(JSON.parse(setText)); } catch { return json({ ok: true }); }
+  }
+
   if (!body.order_id || !body.operation_id || !Array.isArray(body.items)) {
     return json({ error: 'order_id, operation_id and items are required' }, 400);
   }

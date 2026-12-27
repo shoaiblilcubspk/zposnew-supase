@@ -232,8 +232,8 @@ begin
     select m.store_product_id, m.store_variant_id
       into v_store_pid, v_store_vid
       from public.channel_catalog_map m
-     where m.pos_product_id = NEW.product_id
-       and (m.pos_variant_id is not distinct from NEW.variant_id or m.pos_variant_id is null)
+     where m.pos_product_id::text = NEW.product_id::text
+       and (m.pos_variant_id::text = NEW.variant_id::text or m.pos_variant_id is null)
      order by (m.pos_variant_id is not null) desc
      limit 1;
     if v_store_pid is not null then
