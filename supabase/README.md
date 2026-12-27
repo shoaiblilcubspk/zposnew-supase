@@ -96,4 +96,4 @@ then run `node scripts/supabase-migrate.mjs` to apply the auth hardening config 
   `sales.deleted_at` soft-delete tombstone; `apply_bundle` accepts them automatically through
   its `jsonb_populate_record` insert path.
 
-- Migration 0061 (`0043_catalog_sync_complete.sql`) completes catalog sync: idempotency log, SKU conflict guards, category/preset/image RPCs, auto-mapping triggers, catalog outbox batch, shared catalog columns.
+- Migration 0063 (`0043_catalog_sync_complete.sql`) completes catalog sync: idempotency log, SKU conflict guards, category/preset/image RPCs, auto-mapping triggers, catalog outbox batch, shared catalog columns.
