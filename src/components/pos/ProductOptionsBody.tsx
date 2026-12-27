@@ -38,6 +38,7 @@ function swatchColorFor(name: string): string | null {
   return null;
 }
 
+function normLabel(v: unknown): string { return String(v || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
 function isColorDimension(dimName: string, options: string[]): boolean {
   if (/colou?r/i.test(dimName)) return true;
   return options.length > 0 && options.every((o) => swatchColorFor(o) !== null);
@@ -57,31 +58,45 @@ function VariantOptionsSelector({
 
   const optionAvailability = (dimIndex: number, dimName: string, option: string): boolean => {
     if (variantData.length === 0) return true;
-    const wanted = `${dimName}: ${option}`;
+    const wanted = normLabel(`${dimName}: ${option}`);
+    const optNorm = normLabel(option);
+    const dimNorm = normLabel(dimName);
     return variantData.some((vd) => {
       const vdRecord = vd as unknown as Record<string, unknown>;
-      const thisValue = String(vdRecord[`option${dimIndex + 1}`] || '');
-      if (thisValue !== wanted && !thisValue.endsWith(`: ${option}`)) return false;
+      const thisValue = normLabel(vdRecord[`option${dimIndex + 1}`]);
+      const directField = dimNorm.includes('color') || dimNorm.includes('colour') ? normLabel(vd.color)
+        : dimNorm.includes('size') || dimNorm.includes('age') ? normLabel(vd.size)
+        : dimNorm.includes('material') ? normLabel(vd.material) : '';
+      if (thisValue !== wanted && !thisValue.endsWith(`: ${optNorm}`) && directField !== optNorm) return false;
       for (let i = 0; i < dims.length; i++) {
         if (i === dimIndex) continue;
         const otherSelected = selectedVariants[dims[i].name];
         if (!otherSelected) continue;
-        const otherWanted = `${dims[i].name}: ${otherSelected}`;
-        const ov = String(vdRecord[`option${i + 1}`] || '');
-        if (ov !== otherWanted && !ov.endsWith(`: ${otherSelected}`)) return false;
+        const otherWanted = normLabel(`${dims[i].name}: ${otherSelected}`);
+        const ov = normLabel(vdRecord[`option${i + 1}`]);
+        const on = normLabel(dims[i].name);
+        const otherField = on.includes('color') || on.includes('colour') ? normLabel(vd.color)
+          : on.includes('size') || on.includes('age') ? normLabel(vd.size)
+          : on.includes('material') ? normLabel(vd.material) : '';
+        if (ov !== otherWanted && !ov.endsWith(`: ${normLabel(otherSelected)}`) && otherField !== normLabel(otherSelected)) return false;
       }
       if (vd.active === false) return false;
-      if (!product.isService && (vd.stock ?? 0) <= 0) return false;
+      if (!product.isService && Number.isFinite(Number(vd.stock)) && Number(vd.stock) <= 0) return false;
       return true;
     });
   };
 
   const optionMeta = (dimIndex: number, dimName: string, option: string): { hex?: string; imageUrl?: string } => {
-    const wanted = `${dimName}: ${option}`;
+    const wanted = normLabel(`${dimName}: ${option}`);
+    const optNorm = normLabel(option);
+    const dimNorm = normLabel(dimName);
     const matches = variantData.filter((vd) => {
       const r = vd as unknown as Record<string, unknown>;
-      const v = String(r[`option${dimIndex + 1}`] || '');
-      return v === wanted || v.endsWith(`: ${option}`);
+      const v = normLabel(r[`option${dimIndex + 1}`]);
+      const directField = dimNorm.includes('color') || dimNorm.includes('colour') ? normLabel(vd.color)
+        : dimNorm.includes('size') || dimNorm.includes('age') ? normLabel(vd.size)
+        : dimNorm.includes('material') ? normLabel(vd.material) : '';
+      return v === wanted || v.endsWith(`: ${optNorm}`) || directField === optNorm;
     });
     const withImg = matches.find((m) => m.imageUrl);
     const withHex = matches.find((m) => m.colorHex);
@@ -94,9 +109,14 @@ function VariantOptionsSelector({
     ? variantData.find((vd) => {
         const r = vd as unknown as Record<string, unknown>;
         return dims.every((d, i) => {
-          const label = `${d.name}: ${selectedVariants[d.name]}`;
-          const v = String(r[`option${i + 1}`] || '');
-          return v === label || v.endsWith(`: ${selectedVariants[d.name]}`);
+          const sel = selectedVariants[d.name];
+          const label = normLabel(`${d.name}: ${sel}`);
+          const v = normLabel(r[`option${i + 1}`]);
+          const dn = normLabel(d.name);
+          const field = dn.includes('color') || dn.includes('colour') ? normLabel(vd.color)
+            : dn.includes('size') || dn.includes('age') ? normLabel(vd.size)
+            : dn.includes('material') ? normLabel(vd.material) : '';
+          return v === label || v.endsWith(`: ${normLabel(sel)}`) || field === normLabel(sel);
         });
       })
     : undefined;

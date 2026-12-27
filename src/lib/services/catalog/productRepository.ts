@@ -71,7 +71,7 @@ function variantToRow(vd: any, productId: string, idx: number, fallbackPrice: nu
     compare_price: compare,
     stock: Number(vd.stock) || 0,
     image_url: vd.imageUrl || null,
-    show_image_swatch: vd.imageUrl ? 1 : 0,
+    show_image_swatch: vd.showImageSwatch || vd.imageUrl ? 1 : 0,
     sort_order: vd.sortOrder !== undefined ? Number(vd.sortOrder) : idx,
     inventory_threshold: vd.inventoryThreshold !== undefined ? Number(vd.inventoryThreshold) : 0,
     active: vd.active === false ? 0 : 1,

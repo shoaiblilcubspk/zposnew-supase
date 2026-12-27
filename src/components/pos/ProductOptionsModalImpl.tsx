@@ -145,17 +145,29 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
     let selectedVariantLabel: string | undefined;
     let matchedVariantImage: string | undefined;
     if (variantString && enrichedProduct.variantData && enrichedProduct.variantData.length > 0 && product.productType !== 'variable') {
-      const selectedParts = variantString.split(',').map(s => s.trim());
-      const matchingVariant = enrichedProduct.variantData.find(vd => {
+      const norm = (v: unknown) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const selectedParts = variantString.split(',').map(s => norm(s));
+      const findMatch = () => enrichedProduct.variantData!.find(vd => {
         let match = true;
-        if (vd.option1 && !selectedParts.includes(vd.option1)) match = false;
-        if (vd.option2 && !selectedParts.includes(vd.option2)) match = false;
-        if (vd.option3 && !selectedParts.includes(vd.option3)) match = false;
+        if (vd.option1 && !selectedParts.includes(norm(vd.option1))) match = false;
+        if (vd.option2 && !selectedParts.includes(norm(vd.option2))) match = false;
+        if (vd.option3 && !selectedParts.includes(norm(vd.option3))) match = false;
         return match;
+      }) || enrichedProduct.variantData!.find(vd => {
+        return (enrichedProduct.variants || []).every((dim) => {
+          const sel = selectedVariants[dim.name];
+          if (!sel) return true;
+          const dn = dim.name.toLowerCase();
+          const field = dn.includes('color') || dn.includes('colour') ? vd.color
+            : dn.includes('size') || dn.includes('age') ? vd.size
+            : dn.includes('material') ? vd.material : undefined;
+          return norm(field) === norm(sel);
+        });
       });
+      const matchingVariant = findMatch();
       if (matchingVariant) {
         if (matchingVariant.active === false) return;
-        if (!product.isService && (matchingVariant.stock ?? 0) <= 0) return;
+        if (!product.isService && Number.isFinite(Number(matchingVariant.stock)) && Number(matchingVariant.stock) <= 0) return;
         selectedVariantId = matchingVariant.id;
         selectedVariantLabel = matchingVariant.cardTitle || variantString;
         matchedVariantImage = matchingVariant.imageUrl;
@@ -206,14 +218,23 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
     const child = childVariations.find(c => c.id === selectedVariationChildId);
     if (child) basePrice = child.price;
   } else if (variantString && enrichedProduct.variantData && enrichedProduct.variantData.length > 0) {
-    const selectedParts = variantString.split(',').map(s => s.trim());
+    const norm = (v: unknown) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const selectedParts = variantString.split(',').map(s => norm(s));
     matchingVariant = enrichedProduct.variantData.find(vd => {
       let match = true;
-      if (vd.option1 && !selectedParts.includes(vd.option1)) match = false;
-      if (vd.option2 && !selectedParts.includes(vd.option2)) match = false;
-      if (vd.option3 && !selectedParts.includes(vd.option3)) match = false;
+      if (vd.option1 && !selectedParts.includes(norm(vd.option1))) match = false;
+      if (vd.option2 && !selectedParts.includes(norm(vd.option2))) match = false;
+      if (vd.option3 && !selectedParts.includes(norm(vd.option3))) match = false;
       return match;
-    });
+    }) || enrichedProduct.variantData.find(vd => (enrichedProduct.variants || []).every((dim) => {
+      const sel = selectedVariants[dim.name];
+      if (!sel) return true;
+      const dn = dim.name.toLowerCase();
+      const field = dn.includes('color') || dn.includes('colour') ? vd.color
+        : dn.includes('size') || dn.includes('age') ? vd.size
+        : dn.includes('material') ? vd.material : undefined;
+      return norm(field) === norm(sel);
+    }));
 
     if (matchingVariant && matchingVariant.priceOverride !== undefined) {
       basePrice = matchingVariant.priceOverride;
@@ -227,7 +248,7 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
 
   const isVariantOutOfStock = product.productType === 'variable'
     ? Boolean(childVariations.find(c => c.id === selectedVariationChildId)?.trackInventory && (childVariations.find(c => c.id === selectedVariationChildId)?.stock ?? 0) <= 0)
-    : Boolean(matchingVariant && !product.isService && ((matchingVariant.stock ?? 0) <= 0 || matchingVariant.active === false));
+    : Boolean(matchingVariant && !product.isService && ((Number.isFinite(Number(matchingVariant.stock)) && Number(matchingVariant.stock) <= 0) || matchingVariant.active === false));
 
   const footer = (
     <ProductOptionsFooter

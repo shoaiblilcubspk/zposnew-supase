@@ -441,6 +441,8 @@ export const LOCAL_SCHEMA_MIGRATIONS: string[] = [
   `ALTER TABLE product_variants ADD COLUMN inventory_threshold INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE product_variants ADD COLUMN deleted_at TEXT`,
   `ALTER TABLE product_variants ADD COLUMN color_hex TEXT`,
+  `ALTER TABLE product_variants ADD COLUMN show_image_swatch INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE product_variants ADD COLUMN compare_price REAL`,
   `ALTER TABLE variant_presets ADD COLUMN attribute TEXT`,
   `ALTER TABLE variant_presets ADD COLUMN values_json TEXT`,
   `ALTER TABLE variant_presets ADD COLUMN deleted_at TEXT`,
