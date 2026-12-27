@@ -290,8 +290,16 @@ export async function commitLocalSale(
         catch { list = []; }
       }
       const idx = list.findIndex((vd) => String(vd?.id) === v.variantId);
-      const prevStock = idx >= 0 ? Number(list[idx].stock ?? 0) : 0;
+      const pvRow = await localQueryOne<{ stock: number }>(
+        `SELECT stock FROM product_variants WHERE id = ? AND product_id = ?;`,
+        [v.variantId, v.productId]
+      );
+      const prevStock = idx >= 0 ? Number(list[idx].stock ?? pvRow?.stock ?? 0) : Number(pvRow?.stock ?? 0);
       const nextStock = prevStock + v.delta;
+      if (!isDraft && !allowNegativeStock && nextStock < 0) {
+        const vLabel = idx >= 0 ? String(list[idx].cardTitle || list[idx].option1 || v.variantId) : v.variantId;
+        throw new Error(`Insufficient stock for variant "${vLabel}" (available ${Math.max(prevStock, 0)}).`);
+      }
       variantBalanceByKey.set(`${v.productId}|${v.variantId}`, nextStock);
       if (idx >= 0) {
         list[idx] = { ...list[idx], stock: nextStock };

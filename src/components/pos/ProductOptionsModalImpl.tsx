@@ -172,14 +172,13 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
         selectedVariantId = matchingVariant.id;
         selectedVariantLabel = matchingVariant.cardTitle || variantString;
         matchedVariantImage = matchingVariant.imageUrl;
-        if (matchedVariantImage || matchingVariant.priceOverride !== undefined || matchingVariant.cost !== undefined) {
-          overrideProduct = {
-            ...(overrideProduct || product),
-            ...(matchedVariantImage ? { image: matchedVariantImage } : {}),
-            ...(matchingVariant.priceOverride !== undefined ? { price: Number(matchingVariant.priceOverride) } : {}),
-            ...(matchingVariant.cost !== undefined ? { cost: Number(matchingVariant.cost) } : {}),
-          };
-        }
+        overrideProduct = {
+          ...(overrideProduct || product),
+          variantData: enrichedProduct.variantData,
+          ...(matchedVariantImage ? { image: matchedVariantImage } : {}),
+          ...(matchingVariant.priceOverride !== undefined ? { price: Number(matchingVariant.priceOverride) } : {}),
+          ...(matchingVariant.cost !== undefined ? { cost: Number(matchingVariant.cost) } : {}),
+        };
       }
     }
 
