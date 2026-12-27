@@ -272,8 +272,8 @@ export async function commitLocalSale(
   // 2b. Variant-level stock cache + history (variant_data_json, product_variants, variant_stock_history).
   if (variantDelta.size > 0) {
     const variantProductIds = [...new Set([...variantDelta.values()].map(v => v.productId))];
-    const variantRows = await localQuery<{ id: string; product_id: string; variant_data_json?: string | null }>(
-      `SELECT id, product_id, variant_data_json FROM products WHERE id IN (${variantProductIds.map(() => '?').join(',')});`,
+    const variantRows = await localQuery<{ id: string; variant_data_json?: string | null }>(
+      `SELECT id, variant_data_json FROM products WHERE id IN (${variantProductIds.map(() => '?').join(',')});`,
       variantProductIds
     );
     const variantRowById = new Map<string, { variant_data_json?: string | null }>(

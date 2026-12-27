@@ -179,59 +179,6 @@ export function CheckoutPage({ onClose, onComplete }: CheckoutPageProps) {
         />
       </div>
 
-      <div className="border-t border-neutral-200 dark:border-white/[0.08] p-3 space-y-2">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">Order &amp; Delivery</div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          <select
-            value={orderType}
-            onChange={(e) => setOrderType(e.target.value as 'counter' | 'takeaway' | 'delivery' | 'pickup')}
-            className="h-8 px-2 rounded border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-surface text-[12px] text-neutral-900 dark:text-white"
-          >
-            <option value="counter">Counter</option>
-            <option value="takeaway">Takeaway</option>
-            <option value="delivery">Delivery</option>
-            <option value="pickup">Pickup</option>
-          </select>
-          <input
-            type="text"
-            value={courierName}
-            onChange={(e) => setCourierName(e.target.value)}
-            placeholder="Courier name"
-            className="h-8 px-2 rounded border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-surface text-[12px] text-neutral-900 dark:text-white"
-          />
-          <input
-            type="text"
-            value={trackingNumber}
-            onChange={(e) => setTrackingNumber(e.target.value)}
-            placeholder="Tracking number"
-            className="h-8 px-2 rounded border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-surface text-[12px] text-neutral-900 dark:text-white"
-          />
-          <input
-            type="text"
-            value={deliveryAddress}
-            onChange={(e) => { setDeliveryAddress(e.target.value); if (e.target.value && orderType === 'counter') setOrderType('delivery'); }}
-            placeholder="Delivery address"
-            className="h-8 px-2 rounded border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-surface text-[12px] text-neutral-900 dark:text-white"
-          />
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-          <input
-            type="text"
-            value={customerNotes}
-            onChange={(e) => setCustomerNotes(e.target.value)}
-            placeholder="Customer notes"
-            className="h-8 px-2 rounded border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-surface text-[12px] text-neutral-900 dark:text-white"
-          />
-          <input
-            type="text"
-            value={staffNotes}
-            onChange={(e) => setStaffNotes(e.target.value)}
-            placeholder="Staff notes"
-            className="h-8 px-2 rounded border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-surface text-[12px] text-neutral-900 dark:text-white"
-          />
-        </div>
-      </div>
-
       <ShortcutsModal
         isOpen={isShortcutsModalOpen}
         onClose={() => setIsShortcutsModalOpen(false)}
