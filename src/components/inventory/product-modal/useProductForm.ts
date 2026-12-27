@@ -106,8 +106,18 @@ export function useProductForm(product: Product | null) {
         expiryDate: product.expiryDate || '',
         expiryAlertDays: (product.expiryAlertDays !== undefined ? product.expiryAlertDays : 90).toString(),
       });
+      const axes = (product.variants || []).map((v) => String(v.name || '').toLowerCase());
+      const hasColor = axes.some((a) => a.includes('color') || a.includes('colour'));
+      const hasSize = axes.some((a) => a.includes('size') || a.includes('age'));
+      const hasMaterial = axes.some((a) => a.includes('material'));
       setVariants((product.variants || []).map(v => ({ ...v, optionsRaw: '' })));
-      setVariantData((product.variantData || []).map((vd: any) => ({ ...vd, barcode: product.barcode || vd.barcode || '' })));
+      setVariantData((product.variantData || []).map((vd: any) => ({
+        ...vd,
+        barcode: product.barcode || vd.barcode || '',
+        ...(hasColor ? {} : { color: undefined, colorHex: undefined }),
+        ...(hasSize ? {} : { size: undefined }),
+        ...(hasMaterial ? {} : { material: undefined }),
+      })));
       setModifiers(product.modifiers || []);
       setProductAddons(product.productAddons || []);
     } else {

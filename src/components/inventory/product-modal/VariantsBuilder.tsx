@@ -148,6 +148,7 @@ export function VariantsBuilder({ formData, variants, setVariants, variantData, 
     setVariantData(out);
   };
 
+  const hasColorAxis = variants.some((v) => /colou?r/i.test(String(v.name || '')) && v.options.length > 0);
   const rowNumber = (v: VariantData) => [v.color, v.size, v.material, v.customValue].filter(Boolean).join(' / ') || v.option1 || 'Variant';
   const inputCls = 'w-full h-7 bg-white dark:bg-white/[0.03] border border-neutral-200 dark:border-white/[0.08] text-[11px] rounded px-1.5 focus:border-primary outline-none';
 
@@ -264,14 +265,12 @@ export function VariantsBuilder({ formData, variants, setVariants, variantData, 
 
       {variantData.length > 0 && (
         <div className="pt-2 overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[1050px]">
+          <table className="w-full text-left border-collapse min-w-[820px]">
             <thead>
               <tr className="border-b border-neutral-200 dark:border-white/[0.08] text-[10px] uppercase text-neutral-500">
                 <th className="px-2 py-1.5 w-7"></th>
                 <th className="px-2 py-1.5">Variant</th>
-                <th className="px-2 py-1.5">Color</th>
-                <th className="px-2 py-1.5">Size</th>
-                <th className="px-2 py-1.5">Material</th>
+                {hasColorAxis && <th className="px-2 py-1.5">Color</th>}
                 <th className="px-2 py-1.5">Cost</th>
                 <th className="px-2 py-1.5">Price</th>
                 <th className="px-2 py-1.5">Compare</th>
@@ -288,14 +287,14 @@ export function VariantsBuilder({ formData, variants, setVariants, variantData, 
                 <tr key={vd.id} className="align-middle">
                   <td className="px-2 py-1.5"><input type="checkbox" checked={selectedRows.includes(idx)} onChange={(e) => setSelectedRows((prev) => e.target.checked ? [...new Set([...prev, idx])] : prev.filter((i) => i !== idx))} /></td>
                   <td className="px-2 py-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 max-w-[130px] truncate" title={rowNumber(vd)}>{rowNumber(vd)}</td>
-                  <td className="px-2 py-1.5">
-                    <div className="flex items-center gap-1">
-                      <input type="color" value={vd.colorHex || autoHex(vd.color || '')} onChange={(e) => updateVariant(idx, { colorHex: e.target.value })} className="w-5 h-5 rounded-full border-0 bg-transparent p-0 cursor-pointer shrink-0" />
-                      <input type="text" value={vd.color || ''} onChange={(e) => updateVariant(idx, { color: e.target.value, colorHex: vd.colorHex || autoHex(e.target.value) })} placeholder="Red" className={inputCls} />
-                    </div>
-                  </td>
-                  <td className="px-2 py-1.5"><input type="text" value={vd.size || ''} onChange={(e) => updateVariant(idx, { size: e.target.value })} placeholder="Size" className={inputCls} /></td>
-                  <td className="px-2 py-1.5"><input type="text" value={vd.material || ''} onChange={(e) => updateVariant(idx, { material: e.target.value })} placeholder="Cotton" className={inputCls} /></td>
+                  {hasColorAxis && (
+                    <td className="px-2 py-1.5">
+                      <div className="flex items-center gap-1">
+                        <input type="color" value={vd.colorHex || autoHex(vd.color || '')} onChange={(e) => updateVariant(idx, { colorHex: e.target.value })} className="w-5 h-5 rounded-full border-0 bg-transparent p-0 cursor-pointer shrink-0" />
+                        <input type="text" value={vd.color || ''} onChange={(e) => updateVariant(idx, { color: e.target.value, colorHex: vd.colorHex || autoHex(e.target.value) })} placeholder="Red" className={inputCls} />
+                      </div>
+                    </td>
+                  )}
                   <td className="px-2 py-1.5 w-[70px]"><input type="number" value={vd.cost ?? ''} onChange={(e) => updateVariant(idx, { cost: e.target.value ? Number(e.target.value) : undefined })} placeholder="0" className={inputCls} /></td>
                   <td className="px-2 py-1.5 w-[80px]"><input type="number" value={vd.priceOverride ?? ''} onChange={(e) => updateVariant(idx, { priceOverride: e.target.value ? Number(e.target.value) : undefined })} placeholder={formData.price} className={inputCls} /></td>
                   <td className="px-2 py-1.5 w-[80px]"><input type="number" value={vd.comparePrice ?? ''} onChange={(e) => updateVariant(idx, { comparePrice: e.target.value ? Number(e.target.value) : undefined })} placeholder="0" className={inputCls} /></td>
