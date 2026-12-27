@@ -31,8 +31,6 @@ export function CheckoutPage({ onClose, onComplete }: CheckoutPageProps) {
     handlePayment, initiatePayment, isPinVerifyOpen, setIsPinVerifyOpen, profile,
     canProcessPayment, isProcessing,
     appSelectedCustomer, appCustomers, handleSelectCustomer, isCreditAllowed,
-    orderType, setOrderType, deliveryAddress, setDeliveryAddress, customerNotes, setCustomerNotes,
-    courierName, setCourierName, trackingNumber, setTrackingNumber, staffNotes, setStaffNotes,
   } = useCheckoutData(onClose, onComplete);
 
   if (showReceipt && completedSale) {
