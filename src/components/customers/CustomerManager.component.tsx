@@ -45,9 +45,32 @@ export function CustomerManager() {
     computeCustomerDateRange(dateFilter, startDateInput, endDateInput, appSettings.country),
     [dateFilter, startDateInput, endDateInput, appSettings.country]);
 
+  // Derive real last-purchase dates from POS sales (by customer id or normalized name).
+  const lastPurchaseMap = useMemo(() => {
+    const map = new Map<string, Date>();
+    for (const s of appSales || []) {
+      const ts = new Date((s as any).timestamp || (s as any).createdAt || (s as any).soldAt || 0).getTime();
+      if (!ts || Number.isNaN(ts)) continue;
+      const d = new Date(ts);
+      const keys: string[] = [];
+      if (s.customerId) keys.push(s.customerId);
+      if (s.customerName) keys.push(s.customerName.toLowerCase());
+      for (const k of keys) {
+        const prev = map.get(k);
+        if (!prev || d > prev) map.set(k, d);
+      }
+    }
+    return map;
+  }, [appSales]);
+
+  const displayCustomers = useMemo(() => appCustomers.map((c) => {
+    const derived = lastPurchaseMap.get(c.id) || (c.name ? lastPurchaseMap.get(c.name.toLowerCase()) : undefined);
+    return derived && (!c.lastPurchase || new Date(c.lastPurchase) < derived) ? { ...c, lastPurchase: derived } : c;
+  }), [appCustomers, lastPurchaseMap]);
+
   const filteredCustomers = useMemo(() =>
-    filterCustomers(appCustomers, appSales, searchTerm, dateFilter, validStartDate, validEndDate, appSettings.country),
-    [appCustomers, appSales, searchTerm, dateFilter, validStartDate, validEndDate, appSettings.country]);
+    filterCustomers(displayCustomers, appSales, searchTerm, dateFilter, validStartDate, validEndDate, appSettings.country),
+    [displayCustomers, appSales, searchTerm, dateFilter, validStartDate, validEndDate, appSettings.country]);
 
   const totalPages = Math.ceil(filteredCustomers.length / ITEMS_PER_PAGE);
   const paginatedCustomers = filteredCustomers.slice(
@@ -141,9 +164,16 @@ export function CustomerManager() {
 
   const totalCustomers = appCustomers.length;
 
-  const totalPurchases = useMemo(() =>
-    computeTotalPurchases(appCustomers, dateFilter, filteredSalesByDate),
-    [appCustomers, dateFilter, filteredSalesByDate]);
+  const totalPurchases = useMemo(() => {
+    if (dateFilter === 'all') {
+      return displayCustomers.reduce((sum, c) => {
+        const byId = customerTotalsMap.get(c.id);
+        const val = byId ?? customerTotalsMap.get((c.name || '').toLowerCase()) ?? Number(c.totalPurchases) || 0;
+        return sum + val;
+      }, 0);
+    }
+    return computeTotalPurchases(appCustomers, dateFilter, filteredSalesByDate);
+  }, [displayCustomers, dateFilter, filteredSalesByDate, customerTotalsMap, appCustomers]);
 
   // Use precomputed Map instead of filtering per row
   const getCustomerTotalPurchasesFn = (customerId: string, defaultTotal: number | undefined) => {
@@ -155,8 +185,8 @@ export function CustomerManager() {
   const averagePurchase = totalCustomers > 0 ? totalPurchases / totalCustomers : 0;
 
   const activeCustomers = useMemo(() =>
-    computeActiveCustomers(appCustomers, appSettings.country),
-    [appCustomers, appSettings.country]);
+    computeActiveCustomers(displayCustomers, appSettings.country),
+    [displayCustomers, appSettings.country]);
 
   const exportColumns = [
     { key: 'name', label: 'Customer' },
