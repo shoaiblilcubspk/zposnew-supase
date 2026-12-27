@@ -55,17 +55,36 @@ export function PurchaseHistory() {
     return <BatchStockInSystem onClose={() => setView('list')} />;
   }
 
-  if (historyMode === 'timeline') {
-    return (
-      <InventoryStockTimeline
-        onNewStockIn={() => setView('entry')}
-        onShowProcurement={() => setHistoryMode('procurement')}
-      />
-    );
-  }
-
   return (
-    <div className="space-y-6 animate-in fade-in duration-500">
+    <div className="space-y-4 animate-in fade-in duration-500">
+      <div className="sticky top-0 z-30 bg-white dark:bg-surface p-2 rounded-md border border-neutral-200 dark:border-white/[0.08] shadow-none flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 bg-neutral-100 dark:bg-white/[0.04] p-0.5 rounded-md border border-neutral-200 dark:border-white/[0.08]">
+          {([{ id: 'timeline', label: 'Stock Timeline' }, { id: 'procurement', label: 'Procurement' }] as const).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setHistoryMode(m.id)}
+              className={`px-3 py-1 rounded text-[12px] font-semibold uppercase tracking-wider transition-colors ${historyMode === m.id ? 'bg-white dark:bg-surface text-neutral-900 dark:text-white border border-neutral-200 dark:border-white/[0.08]' : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'}`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <Button
+          onClick={() => setView('entry')}
+          variant="primary"
+          size="sm"
+          icon={<Plus className="h-3.5 w-3.5 shrink-0" />}
+          className="whitespace-nowrap shrink-0"
+        >
+          {"New Stock In"}
+        </Button>
+      </div>
+
+      {historyMode === 'timeline' ? (
+        <InventoryStockTimeline />
+      ) : (
+      <div className="space-y-6">
       <PurchaseHistorySummary
         filteredRecords={filteredRecords}
         supplierFilter={supplierFilter}
@@ -135,28 +154,10 @@ export function PurchaseHistory() {
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => setHistoryMode('timeline')}
-                className="whitespace-nowrap shrink-0"
-              >
-                Stock Timeline
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
                 onClick={() => { setShowDeletedProducts((v: boolean) => !v); setCurrentPage(1); }}
                 className="whitespace-nowrap shrink-0"
               >
                 {showDeletedProducts ? 'Hide Deleted' : 'Show Deleted'}
-              </Button>
-              <Button
-                onClick={() => setView('entry')}
-                variant="primary"
-                size="sm"
-                icon={<Plus className="h-3.5 w-3.5 shrink-0" />}
-                className="whitespace-nowrap shrink-0"
-              >
-                {"New Stock In"}
               </Button>
 
               <ExportButton
@@ -183,6 +184,8 @@ export function PurchaseHistory() {
         setPageSize={setPageSize}
         handleDeleteRecord={handleDeleteRecord}
       />
+      </div>
+      )}
     </div>
   );
 }

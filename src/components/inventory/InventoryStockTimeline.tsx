@@ -4,8 +4,8 @@
  * pagination. Mirrors the per-product Movement History; state is remembered across drill-downs.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Ban, History, Plus } from 'lucide-react';
-import { Button, DateRangePicker, EmptyState, Pagination } from '../../shared/ui';
+import { ArrowDownLeft, ArrowUpRight, Ban, History } from 'lucide-react';
+import { DateRangePicker, EmptyState, Pagination } from '../../shared/ui';
 import { SearchableSelect } from '../../shared/ui/SearchableSelect';
 import { SharedSearchBar } from '../../shared/modules/search-and-list';
 import { formatAppDate, formatAppTime } from '../../lib/dateUtils';
@@ -46,12 +46,7 @@ function classify(row: InventoryTimelineRow) {
   };
 }
 
-interface Props {
-  onNewStockIn: () => void;
-  onShowProcurement: () => void;
-}
-
-export function InventoryStockTimeline({ onNewStockIn, onShowProcurement }: Props) {
+export function InventoryStockTimeline() {
   const appSettings = useSettingsStore((s) => s.settings);
   const [rows, setRows] = useState<InventoryTimelineRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -165,10 +160,6 @@ export function InventoryStockTimeline({ onNewStockIn, onShowProcurement }: Prop
             {filterOptions.map((f) => (
               <button key={f.id} type="button" onClick={() => { setTypeFilter(f.id); setPage(1); }} className={`px-2.5 py-1 rounded text-[12px] font-semibold uppercase tracking-wider ${typeFilter === f.id ? 'bg-white dark:bg-surface text-neutral-900 dark:text-white border border-neutral-200 dark:border-white/[0.08]' : 'text-neutral-600 dark:text-neutral-400'}`}>{f.label}</button>
             ))}
-          </div>
-          <div className="flex gap-2 shrink-0">
-            <Button type="button" variant="secondary" size="sm" onClick={onShowProcurement} className="whitespace-nowrap">Procurement</Button>
-            <Button type="button" variant="primary" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={onNewStockIn} className="whitespace-nowrap">New Stock In</Button>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
