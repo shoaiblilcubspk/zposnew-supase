@@ -12,7 +12,7 @@
 
 import { getSupabase } from './supabaseClient';
 import { hasCloudSession, ensureCloudSession } from './cloudAuth';
-import { localExecute, localQueryOne, runExclusiveTransaction } from './localDb';
+import { localExecute, localQueryOne, runExclusiveTransaction, flushLocalDb } from './localDb';
 import { SYNCED_TABLES, APPEND_ONLY_TABLES, type SyncedTable } from './localSchema';
 
 const PAGE = 1000;
@@ -166,6 +166,64 @@ async function pullTable(table: SyncedTable): Promise<number> {
   return pulled;
 }
 
+async function ensureEpochTable(): Promise<void> {
+  await localExecute(`CREATE TABLE IF NOT EXISTS sync_epoch (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    epoch INTEGER NOT NULL
+  );`);
+}
+
+async function localHasMirrorData(): Promise<boolean> {
+  for (const t of ['staff_users', 'products', 'sales', 'sync_queue']) {
+    try {
+      const row = await localQueryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t}`);
+      if ((row?.n ?? 0) > 0) return true;
+    } catch { /* table may not exist yet */ }
+  }
+  return false;
+}
+
+/**
+ * Propagate an out-of-band cloud wipe to this device. Cloud-side resets bump
+ * `sync_meta.reset_epoch`; when it differs from the local epoch (or this device has pre-epoch
+ * local data), the stale local mirror + sync queue are dropped before pulling so old rows can
+ * neither be displayed nor re-pushed. Offline/missing-table errors are ignored.
+ */
+async function resetLocalMirrorIfCloudReset(): Promise<boolean> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('sync_meta')
+    .select('reset_epoch')
+    .eq('id', 1)
+    .maybeSingle();
+  if (error || !data) return false;
+  const serverEpoch = Number((data as any).reset_epoch ?? 0);
+  await ensureCursorTable();
+  await ensureEpochTable();
+  const local = await localQueryOne<{ epoch: number }>(`SELECT epoch FROM sync_epoch WHERE id = 1`);
+  const localEpoch = local ? Number(local.epoch) : null;
+
+  const mismatch = localEpoch !== null && localEpoch !== serverEpoch;
+  const preEpochStale = localEpoch === null && serverEpoch > 0 && (await localHasMirrorData());
+  if (!mismatch && !preEpochStale) {
+    if (localEpoch === null) {
+      await localExecute(`INSERT OR REPLACE INTO sync_epoch (id, epoch) VALUES (1, ?)`, [serverEpoch]);
+    }
+    return false;
+  }
+
+  const tables = [...new Set<string>([...SYNCED_TABLES, 'sync_queue', 'sync_pull_cursor'])];
+  await runExclusiveTransaction(async (tx) => {
+    for (const t of tables) {
+      try { await tx.execute(`DELETE FROM ${t}`); } catch { /* table may not exist locally */ }
+    }
+    await tx.execute(`INSERT OR REPLACE INTO sync_epoch (id, epoch) VALUES (1, ?)`, [serverEpoch]);
+  });
+  try { await flushLocalDb(); } catch { /* best-effort persist before reload */ }
+  if (typeof window !== 'undefined') window.location.reload();
+  return true;
+}
+
 /** Pull every synced table once. Returns per-table counts. */
 export async function pullAll(): Promise<Record<string, number>> {
   // Strict RLS: cloud reads require an authenticated session. Surface a clear, actionable
@@ -173,6 +231,7 @@ export async function pullAll(): Promise<Record<string, number>> {
   if (!(await hasCloudSession()) && !(await ensureCloudSession())) {
     throw new Error('Cloud sign-in required — open Settings → Cloud Sync and sign in to resume sync.');
   }
+  if (await resetLocalMirrorIfCloudReset()) return {};
   await ensureCursorTable();
   const result: Record<string, number> = {};
   // Pull tables with bounded concurrency so ~39 tables don't run as a strict one-by-one
