@@ -222,6 +222,11 @@ export function TransactionItemsTable({
             <div className="min-w-0">
               <span title={item.product?.name || item.name || item.productName || "Item"} className="break-words line-clamp-2 leading-[1.3] font-medium text-[12.5px] sm:text-[13px] text-neutral-900 dark:text-white">
                 {index + 1}. {item.product?.name || item.name || item.productName || "Item"}
+                {(item.selectedVariantLabel || item.selectedVariant) && (
+                  <span className="ml-1.5 inline-block rounded bg-neutral-100 dark:bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-neutral-600 dark:text-neutral-300 align-middle">
+                    {item.selectedVariantLabel || item.selectedVariant}
+                  </span>
+                )}
               </span>
               {(item.selectedVariant || (item.selectedModifiers && item.selectedModifiers.length > 0) || item.serialNumber || (item.toppings && item.toppings.length > 0) || (item.displayToppings && item.displayToppings.length > 0)) && (
                 <div className="flex flex-col gap-0.5 mt-0.5 text-[12px] text-neutral-600 dark:text-neutral-300">

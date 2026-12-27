@@ -107,6 +107,8 @@ function mapItemRow(r: any): CartItem {
     discountType: 'fixed',
     subtotal: Number(r.total_price) || 0,
     selectedVariantId: r.variant_id || undefined,
+    selectedVariantLabel: r.variant_label || undefined,
+    selectedVariant: r.variant_label || undefined,
     refundedQuantity: 0,
   };
 }

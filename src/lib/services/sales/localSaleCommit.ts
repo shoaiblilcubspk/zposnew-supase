@@ -76,7 +76,7 @@ export async function commitLocalSale(
       discount,
       totalPrice: subtotal,
       sku: item.product?.sku || item.sku || null,
-      variantLabel: item.variantLabel || item.selectedVariantLabel || null,
+      variantLabel: item.selectedVariantLabel || item.selectedVariant || item.variantLabel || null,
       imageUrl: item.product?.image || null,
     };
   });
@@ -325,7 +325,7 @@ export async function commitLocalSale(
           operation_id: safeRandomUUID(),
           product_id: v.productId,
           variant_id: v.variantId,
-          variant_label: null,
+          variant_label: saleItems.find((si) => si.variantId === v.variantId)?.variantLabel || null,
           change_qty: v.delta,
           type: v.delta < 0 ? 'sale' : 'return',
           reference_id: id,
