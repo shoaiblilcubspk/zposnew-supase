@@ -70,6 +70,21 @@ export function resetFailedAttempts(): void {
 }
 
 /** Login by username (or name/email) + password. Offline-accurate local hash compare. */
+export async function findLocalUserByIdentifier(identifier: string): Promise<User | null> {
+  const clean = String(identifier || '').trim().toLowerCase();
+  if (!clean) return null;
+  try {
+    const rows = await localQuery<any>(`SELECT * FROM staff_users WHERE is_active = 1;`);
+    const row = (rows || []).find((r: any) =>
+      String(r.id || '').toLowerCase() === clean ||
+      String(r.username || '').toLowerCase() === clean ||
+      String(r.email || '').toLowerCase() === clean ||
+      String(r.full_name || '').toLowerCase() === clean
+    );
+    return row ? mapDbRowToUser(row) : null;
+  } catch { return null; }
+}
+
 export async function loginWithPin(pin: string, identifierOrUserId?: string): Promise<User> {
   const remainingLockout = getLockoutRemainingSeconds();
   if (remainingLockout > 0) throw new Error(`Terminal locked due to too many attempts. Please wait ${remainingLockout}s.`);

@@ -104,8 +104,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!cleanId) throw localErr;
         const cloudRes = await signInCloud(cleanId, pin);
         if (!cloudRes.ok) throw localErr;
-        await pullNow();
-        authenticatedUser = await loginWithPin(pin, cleanId);
+        await pullNow().catch(() => {});
+        try {
+          authenticatedUser = await loginWithPin(pin, cleanId);
+        } catch {
+          // Cloud verified the credential; local mirror hash may still be stale until pull completes.
+          const { findLocalUserByIdentifier } = await import('../lib/auth/localAuthService');
+          const found = await findLocalUserByIdentifier(cleanId);
+          if (!found) throw localErr;
+          authenticatedUser = found;
+        }
       }
 
       applyUserSession(authenticatedUser);
