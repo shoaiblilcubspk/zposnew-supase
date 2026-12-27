@@ -17,6 +17,12 @@ Full binding manual: `docs/AGENTS_FULL.md` — read only when needed.
 - Build: `npm run build`
 - Dev: `npm run dev`
 
+## Shared UI interaction rules (mandatory)
+- Always use the shared click-response system (`src/shared/ui/clickOrigin.ts` + `.click-respond` / `Button` / `role="button"` / `.cursor-pointer`) — never build custom per-page click effects.
+- Always use the shared navigation memory (`src/shared/navigation/navigationMemory.ts` → `useSessionState` / `readMemory`) to preserve route, filters, pagination, open modals/timelines across drill-down and Back; never reset to defaults on Back.
+- Always use shared `Pagination`, `Modal` and `DateRangePicker`; modals stay fixed size with internal scroll.
+- Add/update behavior in shared modules so every screen gets it automatically (no per-page patches).
+
 ## Coding rules
 - Permanent root-cause fix; no band-aids, no per-shop patches.
 - Make small, focused changes; touch only related files.
@@ -25,3 +31,10 @@ Full binding manual: `docs/AGENTS_FULL.md` — read only when needed.
 - Do not read `.env` / secrets files.
 - After work: run typecheck + lint; fix errors yourself.
 - Answer short, direct (Roman Urdu ok).
+
+## Low-usage mode
+- No progress narration; final answer max 8 lines unless user asks detail.
+- Never dump full logs/file contents; filter output (grep -n -m, tail -30, head -80).
+- One focused tool call at a time; no broad repo scans; no subagents unless explicitly requested.
+- Prefer targeted reads (offset/limit) and small diffs; use `git diff --stat` instead of full diffs.
+- Cache-friendly: keep related follow-ups in the same session (stable prefix); start a new session for unrelated tasks; do not re-paste large files.

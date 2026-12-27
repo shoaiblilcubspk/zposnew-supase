@@ -122,11 +122,12 @@ export interface InventoryTimelineRow extends InventoryTxRecord {
 /** Unified stock movement timeline for Inventory → History (all IN / OUT actions). */
 export async function getInventoryStockTimeline(): Promise<InventoryTimelineRow[]> {
   const rows = await localQuery<any>(
-    `SELECT l.*, p.name AS product_name, p.sku AS product_sku, p.category AS product_category,
+    `SELECT l.*, p.name AS product_name, p.sku AS product_sku, c.name AS product_category,
             s.name AS supplier_name
        FROM inventory_ledger l
        LEFT JOIN products p ON p.id = l.product_id
-       LEFT JOIN suppliers s ON s.id = p.supplier_id
+       LEFT JOIN categories c ON (p.category_id = c.id OR p.category_id = c.name)
+       LEFT JOIN suppliers s ON (p.supplier_id = s.id OR p.supplier_id = s.name)
       ORDER BY l.created_at DESC;`
   );
   return rows.map((r) => ({
