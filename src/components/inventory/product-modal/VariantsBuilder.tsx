@@ -44,6 +44,13 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
   const [presets, setPresets] = useState<VariantPresetRow[]>([]);
   const [meta, setMeta] = useState<Record<string, { hex?: string; imageUrl?: string }>>({});
   const [mediaIndex, setMediaIndex] = useState<number | null>(null);
+  const [axisMedia, setAxisMedia] = useState<{ axisIndex: number; opt: string } | null>(null);
+  const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  const [bulkPrice, setBulkPrice] = useState('');
+  const [bulkCompare, setBulkCompare] = useState('');
+  const [bulkStock, setBulkStock] = useState('');
+  const [bulkColor, setBulkColor] = useState('#111827');
+  const [bulkImage, setBulkImage] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -141,8 +148,12 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
         </div>
         <div className="flex gap-1.5">
           <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
-            <input type="checkbox" checked={Boolean(formData.enableSwatches)} onChange={(e) => setFormData((p) => ({ ...p, enableSwatches: e.target.checked, showSwatchesOnArchive: e.target.checked }))} />
+            <input type="checkbox" checked={Boolean(formData.enableSwatches)} onChange={(e) => setFormData((p) => ({ ...p, enableSwatches: e.target.checked }))} />
             Visual swatches
+          </label>
+          <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
+            <input type="checkbox" checked={Boolean(formData.showSwatchesOnArchive)} onChange={(e) => setFormData((p) => ({ ...p, showSwatchesOnArchive: e.target.checked }))} />
+            Swatches on catalog
           </label>
           <Button type="button" variant="secondary" size="sm" onClick={() => setVariants([...variants, { name: '', options: [], optionsRaw: '' }])} className="!h-8 !px-2.5 !rounded-md !text-[12px] !font-medium">
             Add Variant Option
@@ -191,7 +202,14 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
                   return (
                     <span key={optIndex} className="inline-flex items-center gap-1 bg-white dark:bg-white/10 border border-neutral-200 dark:border-white/10 rounded-full pl-1.5 pr-1 py-0.5 text-xs text-gray-900 dark:text-white">
                       {isColor && (
-                        <input type="color" value={hex} onChange={(e) => setOptionHex(opt, e.target.value)} title="Swatch color" className="w-4 h-4 rounded-full border-0 bg-transparent p-0 cursor-pointer" />
+                        <>
+                          {meta[`${variant.name}|${opt}`]?.imageUrl ? (
+                            <img src={meta[`${variant.name}|${opt}`]?.imageUrl} alt={opt} className="w-4 h-4 rounded-full object-cover border border-neutral-200 dark:border-white/10" />
+                          ) : (
+                            <input type="color" value={hex} onChange={(e) => setOptionHex(opt, e.target.value)} title="Swatch color" className="w-4 h-4 rounded-full border-0 bg-transparent p-0 cursor-pointer" />
+                          )}
+                          <button type="button" title="Choose swatch image" onClick={() => setAxisMedia({ axisIndex: index, opt })} className="text-neutral-400 hover:text-primary"><ImageIcon className="w-3 h-3" /></button>
+                        </>
                       )}
                       {opt}
                       <button type="button" onClick={() => removeTag(optIndex)} className="text-gray-400 hover:text-rose-500"><X className="w-3 h-3" /></button>
@@ -223,10 +241,29 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
       )}
 
       {variantData.length > 0 && (
+        <div className="pt-1 flex flex-wrap items-center gap-1.5 rounded-md border border-neutral-200 dark:border-white/[0.08] bg-white dark:bg-surface p-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500 mr-1">Bulk ({selectedRows.length} selected)</span>
+          <button type="button" onClick={() => setSelectedRows(selectedRows.length === variantData.length ? [] : variantData.map((_, i) => i))} className="rounded border border-neutral-200 dark:border-white/10 px-2 py-1 text-[10px] font-medium">{selectedRows.length === variantData.length ? 'Clear' : 'Select all'}</button>
+          <input type="number" value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="Price" className="w-[70px] h-7 rounded border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-white/[0.03] px-1.5 text-[11px]" />
+          <button type="button" disabled={!selectedRows.length || !bulkPrice} onClick={() => { const v = Number(bulkPrice); if (!Number.isFinite(v)) return; setVariantData((prev) => prev.map((vd, i) => selectedRows.includes(i) ? { ...vd, priceOverride: v } : vd)); setBulkPrice(''); }} className="rounded bg-primary text-white px-2 py-1 text-[10px] font-semibold disabled:opacity-40">Apply price</button>
+          <input type="number" value={bulkCompare} onChange={(e) => setBulkCompare(e.target.value)} placeholder="Compare" className="w-[75px] h-7 rounded border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-white/[0.03] px-1.5 text-[11px]" />
+          <button type="button" disabled={!selectedRows.length || !bulkCompare} onClick={() => { const v = Number(bulkCompare); if (!Number.isFinite(v)) return; setVariantData((prev) => prev.map((vd, i) => selectedRows.includes(i) ? { ...vd, comparePrice: v } : vd)); setBulkCompare(''); }} className="rounded border border-neutral-200 dark:border-white/10 px-2 py-1 text-[10px] font-medium disabled:opacity-40">Apply compare</button>
+          <input type="number" value={bulkStock} onChange={(e) => setBulkStock(e.target.value)} placeholder="Stock" className="w-[60px] h-7 rounded border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-white/[0.03] px-1.5 text-[11px]" />
+          <button type="button" disabled={!selectedRows.length || bulkStock === ''} onClick={() => { const v = parseInt(bulkStock, 10); if (!Number.isFinite(v)) return; setVariantData((prev) => prev.map((vd, i) => selectedRows.includes(i) ? { ...vd, stock: v } : vd)); setBulkStock(''); }} className="rounded border border-neutral-200 dark:border-white/10 px-2 py-1 text-[10px] font-medium disabled:opacity-40">Apply stock</button>
+          <input type="color" value={bulkColor} onChange={(e) => setBulkColor(e.target.value)} title="Bulk color" className="w-6 h-6 rounded-full border-0 bg-transparent p-0 cursor-pointer" />
+          <button type="button" disabled={!selectedRows.length} onClick={() => setVariantData((prev) => prev.map((vd, i) => selectedRows.includes(i) ? { ...vd, colorHex: bulkColor } : vd))} className="rounded border border-neutral-200 dark:border-white/10 px-2 py-1 text-[10px] font-medium disabled:opacity-40">Apply color</button>
+          <button type="button" disabled={!selectedRows.length} onClick={() => setMediaIndex(-1)} className="rounded border border-neutral-200 dark:border-white/10 px-2 py-1 text-[10px] font-medium disabled:opacity-40">Apply image</button>
+          <button type="button" disabled={!selectedRows.length} onClick={() => setVariantData((prev) => prev.map((vd, i) => selectedRows.includes(i) ? { ...vd, active: !(vd.active !== false) } : vd))} className="rounded border border-neutral-200 dark:border-white/10 px-2 py-1 text-[10px] font-medium disabled:opacity-40">Toggle active</button>
+          <button type="button" disabled={!selectedRows.length} onClick={() => { setVariantData((prev) => prev.filter((_, i) => !selectedRows.includes(i))); setSelectedRows([]); }} className="rounded border border-rose-200 text-rose-600 px-2 py-1 text-[10px] font-medium disabled:opacity-40">Delete</button>
+        </div>
+      )}
+
+      {variantData.length > 0 && (
         <div className="pt-2 overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[1050px]">
             <thead>
               <tr className="border-b border-neutral-200 dark:border-white/[0.08] text-[10px] uppercase text-neutral-500">
+                <th className="px-2 py-1.5 w-7"></th>
                 <th className="px-2 py-1.5">Variant</th>
                 <th className="px-2 py-1.5">Color</th>
                 <th className="px-2 py-1.5">Size</th>
@@ -245,6 +282,7 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
             <tbody className="divide-y divide-neutral-100 dark:divide-white/[0.04]">
               {variantData.map((vd, idx) => (
                 <tr key={vd.id} className="align-middle">
+                  <td className="px-2 py-1.5"><input type="checkbox" checked={selectedRows.includes(idx)} onChange={(e) => setSelectedRows((prev) => e.target.checked ? [...new Set([...prev, idx])] : prev.filter((i) => i !== idx))} /></td>
                   <td className="px-2 py-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 max-w-[130px] truncate" title={rowNumber(vd)}>{rowNumber(vd)}</td>
                   <td className="px-2 py-1.5">
                     <div className="flex items-center gap-1">
@@ -285,8 +323,31 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
           isOpen={mediaIndex !== null}
           onClose={() => setMediaIndex(null)}
           onSelect={(url) => {
-            updateVariant(mediaIndex, { imageUrl: url, showImageSwatch: true });
+            if (mediaIndex === -1) {
+              setVariantData((prev) => prev.map((vd, i) => selectedRows.includes(i) ? { ...vd, imageUrl: url, showImageSwatch: true } : vd));
+            } else {
+              updateVariant(mediaIndex, { imageUrl: url, showImageSwatch: true });
+            }
             setMediaIndex(null);
+          }}
+        />
+      )}
+      {axisMedia !== null && (
+        <MediaLibrary
+          isOpen={axisMedia !== null}
+          onClose={() => setAxisMedia(null)}
+          onSelect={(url) => {
+            const axis = variants[axisMedia.axisIndex];
+            if (axis) {
+              const key = `${axis.name}|${axisMedia.opt}`;
+              setMeta((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), imageUrl: url } }));
+              setVariantData((prev) => prev.map((vd) => {
+                const labels = [vd.option1, vd.option2, vd.option3].filter(Boolean).map(String);
+                return labels.some((l) => l.toLowerCase().endsWith(`: ${axisMedia.opt.toLowerCase()}`))
+                  ? { ...vd, imageUrl: url, showImageSwatch: true } : vd;
+              }));
+            }
+            setAxisMedia(null);
           }}
         />
       )}

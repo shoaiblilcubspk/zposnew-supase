@@ -101,6 +101,9 @@ export function BasicInfoFields(props: ProductFormFieldsProps) {
             placeholder="auto from name"
             className="w-full h-8 px-2.5 bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] text-neutral-900 dark:text-white text-[13px] rounded focus:border-primary focus:outline-none transition-colors placeholder:text-neutral-400"
           />
+          <p className="mt-1 text-[10px] font-mono text-neutral-400 truncate">
+            /product/{(formData.storeSlug || formData.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'product-slug'}
+          </p>
         </div>
 
         <div>
