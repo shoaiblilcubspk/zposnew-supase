@@ -16,6 +16,7 @@ export interface SyncStatusState {
   isPulling: boolean;
   lastPullAt: number | null;
   lastPullOk: boolean;
+  lastPullError: string | null;
   lastSyncTime: number | null;
   setPendingCount: (count: number) => void;
   setFailedCount: (count: number) => void;
@@ -36,6 +37,7 @@ export const useSyncStatusStore = create<SyncStatusState>((set, get) => ({
   isPulling: false,
   lastPullAt: null,
   lastPullOk: true,
+  lastPullError: null,
   lastSyncTime: null,
 
   setPendingCount: (pendingOutboxCount) => set({ pendingOutboxCount }),
@@ -55,6 +57,7 @@ export const useSyncStatusStore = create<SyncStatusState>((set, get) => ({
         isPulling: pull.isPulling,
         lastPullAt: pull.lastPullAt,
         lastPullOk: pull.lastPullOk,
+        lastPullError: pull.lastPullError || null,
       });
     } catch {
       // Ignore if the local DB is still initializing.

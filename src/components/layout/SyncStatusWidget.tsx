@@ -15,6 +15,8 @@ export const SyncStatusWidget: React.FC = () => {
   const pendingCount = useSyncStatusStore((s) => s.pendingOutboxCount);
   const failedCount = useSyncStatusStore((s) => s.failedCount);
   const isSyncing = useSyncStatusStore((s) => s.isSyncing);
+  const lastPullOk = useSyncStatusStore((s) => s.lastPullOk);
+  const lastPullError = useSyncStatusStore((s) => s.lastPullError);
   const refresh = useSyncStatusStore((s) => s.refresh);
 
   React.useEffect(() => {
@@ -34,10 +36,11 @@ export const SyncStatusWidget: React.FC = () => {
     catch { window.dispatchEvent(new CustomEvent('navigate', { detail: 'settings' })); }
   };
 
-  const state = failedCount > 0 ? 'failed' : pendingCount > 0 ? 'pending' : 'synced';
+  const pullFailed = !lastPullOk;
+  const state = (failedCount > 0 || pullFailed) ? 'failed' : pendingCount > 0 ? 'pending' : 'synced';
   const dot = state === 'failed' ? 'bg-red-500' : state === 'pending' ? 'bg-amber-500' : 'bg-emerald-500';
-  const label = isSyncing ? 'Syncing' : state === 'failed' ? 'Failed' : state === 'pending' ? 'Queued' : 'Synced';
-  const badge = state === 'failed' ? failedCount : state === 'pending' ? pendingCount : 0;
+  const label = isSyncing ? 'Syncing' : pullFailed ? 'Pull failed' : state === 'failed' ? 'Failed' : state === 'pending' ? 'Queued' : 'Synced';
+  const badge = state === 'failed' ? (failedCount > 0 ? failedCount : '!') : state === 'pending' ? pendingCount : 0;
 
   return (
     <button
