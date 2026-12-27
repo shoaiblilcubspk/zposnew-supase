@@ -177,7 +177,7 @@ is persisted and auto-refreshed for cloud push/pull/storage.
 - [ ] Migrations applied count includes `0031_supabase_auth_strict_rls.sql`,
       `0032_server_authoritative_stock_recompute.sql`,
       `0033_actor_trace_and_sale_soft_delete.sql` and
-      `0060_variant_compare_price.sql`.
+      `0061_operator_names.sql`.
 - [ ] `sales.deleted_at` + actor-id columns exist; deleting a bill soft-deletes it and
       ledger/audit rows carry the logged-in staff name + id.
 - [ ] App boots; login `admin/admin` works (fresh device triggers `staff-auth` + pull).

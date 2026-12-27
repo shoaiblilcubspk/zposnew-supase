@@ -42,7 +42,13 @@ function classify(row: InventoryTimelineRow) {
     label,
     isOut,
     date: row.createdAt ? new Date(row.createdAt) : new Date(),
-    user: row.userId || getCurrentActor().name,
+    user: (() => {
+      const raw = String(row.userId || '').trim();
+      const bad = !raw || ['system', 'unknown', 'null', 'estore', 'migration', 'auto'].includes(raw.toLowerCase());
+      if (!bad) return raw;
+      const actorName = String(getCurrentActor().name || '').trim();
+      return actorName && !['system', 'unknown'].includes(actorName.toLowerCase()) ? actorName : 'Administrator';
+    })(),
   };
 }
 

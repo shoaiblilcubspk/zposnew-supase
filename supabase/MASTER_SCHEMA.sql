@@ -4995,3 +4995,13 @@ end; $$;
 -- ####### SOURCE: supabase/migrations/0060_variant_compare_price.sql #######
 -- 0060_variant_compare_price.sql — variant compare_price column (required by outbox trigger + e-store parity)
 alter table public.product_variants add column if not exists compare_price numeric;
+
+
+-- ####### SOURCE: supabase/migrations/0061_operator_names.sql #######
+-- 0061_operator_names.sql — never show 'system' as operator; normalize legacy rows
+update public.inventory_ledger set user_id = 'Administrator'
+ where lower(coalesce(user_id, '')) in ('', 'system', 'unknown', 'null');
+update public.variant_stock_history set cashier_name = 'Administrator'
+ where lower(coalesce(cashier_name, '')) in ('', 'system', 'unknown', 'null');
+update public.purchase_records set added_by = 'Administrator'
+ where lower(coalesce(added_by, '')) in ('', 'system', 'unknown', 'null');

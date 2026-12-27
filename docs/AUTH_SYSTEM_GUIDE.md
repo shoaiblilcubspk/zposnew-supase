@@ -79,7 +79,7 @@ Copy these into the new project (paths are from this repo):
 | `supabase/migrations/0008_rls_policies.sql` | RLS enable + policy for every table (superseded by 0031) |
 | `supabase/migrations/0031_supabase_auth_strict_rls.sql` | `SECURITY DEFINER apply_bundle`, authenticated-only RLS, anon revoke |
 | `supabase/migrations/0033_actor_trace_and_sale_soft_delete.sql` | actor UUID/text trace columns + `sales.deleted_at` soft-delete tombstone |
-| `supabase/migrations/0060_variant_compare_price.sql` | catalog sync auto-map, RPCs, outbox triggers (service_role RPCs; authenticated select on shared catalog tables) |
+| `supabase/migrations/0061_operator_names.sql` | catalog sync auto-map, RPCs, outbox triggers (service_role RPCs; authenticated select on shared catalog tables) |
 | `supabase/functions/staff-auth/index.ts` | Edge Function: verify staff password, provision Auth user, return session |
 
 Dependencies: `@noble/hashes` (pure-JS PBKDF2 fallback), `@supabase/supabase-js`, and your
