@@ -7,12 +7,10 @@ export function BasicInfoFields(props: ProductFormFieldsProps) {
     formData,
     setFormData,
     categories,
-    suppliers,
     onFieldChange,
     onGenerateSku,
     onGenerateBarcode,
     onAddCategory,
-    onAddSupplier,
     onOpenScanner,
   } = props;
 
@@ -123,26 +121,6 @@ export function BasicInfoFields(props: ProductFormFieldsProps) {
               </Select>
             </div>
             <Button type="button" variant="ghost" onClick={onAddCategory} title="Add New Category" className="!min-h-0 !w-8 !h-8 !p-0 !rounded !bg-white dark:!bg-surface hover:!bg-neutral-100 dark:hover:!bg-white/5 border border-neutral-200 dark:border-white/[0.08] !text-neutral-600 dark:!text-neutral-400 shrink-0" icon={<Plus className="w-3.5 h-3.5" />} />
-          </div>
-        </div>
-
-        <div>
-          <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
-            Supplier
-          </label>
-          <div className="flex gap-1.5">
-            <div className="flex-1">
-              <Select
-                name="supplier"
-                value={formData.supplier}
-                onChange={onFieldChange}
-                className="!h-8 !text-[13px] !rounded !bg-white dark:!bg-surface !border-neutral-200 dark:!border-white/[0.08]"
-              >
-                <option value="">Select Supplier (Optional)</option>
-                {suppliers.map(s => <option key={s} value={s} className="dark:bg-surface">{s}</option>)}
-              </Select>
-            </div>
-            <Button type="button" variant="ghost" onClick={onAddSupplier} title="Add New Supplier" className="!min-h-0 !w-8 !h-8 !p-0 !rounded !bg-white dark:!bg-surface hover:!bg-neutral-100 dark:hover:!bg-white/5 border border-neutral-200 dark:border-white/[0.08] !text-neutral-600 dark:!text-neutral-400 shrink-0" icon={<Plus className="w-3.5 h-3.5" />} />
           </div>
         </div>
 
