@@ -105,7 +105,7 @@ export function filterCustomers(
 
     const lastPurchaseTs = customer.lastPurchase ? new Date(customer.lastPurchase).getTime() : 0;
     if (lastPurchaseTs >= effectiveStart && lastPurchaseTs <= effectiveEnd) return true;
-    if (!customer.lastPurchase) return false;
+    if (!customer.lastPurchase) return true;
 
     const hasSaleInRange = appSales.some(s =>
       (s.customerId === customer.id || s.customerName?.toLowerCase() === customer.name?.toLowerCase()) &&

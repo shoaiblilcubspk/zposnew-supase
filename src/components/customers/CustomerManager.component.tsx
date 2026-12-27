@@ -32,7 +32,7 @@ export function CustomerManager() {
   const appSales = useSalesStore(s => s.sales);
   const canManageCustomers = can(appCurrentUser, 'manage_customers');
   const [searchTerm, setSearchTerm] = useState('');
-  const [dateFilter, setDateFilter] = useState('thisMonth');
+  const [dateFilter, setDateFilter] = useState('all');
   const [startDateInput, setStartDateInput] = useState('');
   const [endDateInput, setEndDateInput] = useState('');
   const [showCustomerModal, setShowCustomerModal] = useState(false);
