@@ -6,6 +6,7 @@
 
 import { Product } from '../../types';
 import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../data';
+import { buildInventoryLedgerOp, buildVariantBaselineIfMissing } from './inventory/inventoryLedgerRepository';
 import { safeRandomUUID } from '../crypto/uuid';
 import { getCurrentActor } from '../auth/actor';
 
@@ -39,17 +40,42 @@ export async function applyVariantStockMovement(params: {
     v.id === variantId ? { ...v, stock: newVariantStock } : v
   );
 
-  // ONE atomic bundle: product variant_data_json cache + append-only variant_stock_history
-  // + purchase_records log (+ reactive dispatch after commit). A failure saves nothing.
+  // Aggregate product stock from ledger (variant rows carry product_id + variant_id).
+  const ledgerAgg = await localQueryOne<{ bal: number }>(
+    `SELECT COALESCE(SUM(quantity), 0) AS bal FROM inventory_ledger WHERE product_id = ?;`, [product.id]
+  );
+  const baseline = await buildVariantBaselineIfMissing({
+    productId: product.id, variantId, variantStock: Number(variant.stock) || 0,
+    userId: actorName, actorId: actor.id || null, createdAt: (params.createdAt ? params.createdAt.getTime() : Date.now()) - 1,
+  });
+  const newProductStock = (Number(ledgerAgg?.bal) || 0) + baseline.qty + Number(changeQty || 0);
   const ledgerId = safeRandomUUID();
   const label = params.variantLabel || variant.cardTitle || variant.option1 || '';
   const ops: AtomicOp[] = [
+    ...(baseline.op ? [baseline.op] : []),
     {
       table: 'products', op: 'update', id: product.id,
       patch: {
         variant_data_json: updatedVariantData.length > 0 ? JSON.stringify(updatedVariantData) : null,
+        stock: newProductStock,
       },
     },
+    { table: 'product_variants', op: 'update', id: variantId, patch: { stock: newVariantStock } },
+    buildInventoryLedgerOp({
+      id: safeRandomUUID(),
+      productId: product.id,
+      variantId,
+      type: changeQty > 0 ? 'RESTOCK' : 'ADJUSTMENT',
+      quantity: Number(changeQty) || 0,
+      balanceAfter: newVariantStock,
+      referenceType: params.type === 'sale' || params.type === 'return' ? 'SALE' : 'ADJUSTMENT',
+      referenceId: params.referenceId || 'VARIANT_ADJUST',
+      deviceId: '',
+      userId: actorName,
+      actorId: actor.id || null,
+      notes: params.note || `${changeQty > 0 ? 'Variant stock IN' : 'Variant stock OUT'} (${label || 'variant'})`,
+      createdAt: params.createdAt ? params.createdAt.getTime() : Date.now(),
+    }),
     {
       table: 'variant_stock_history', op: 'insert',
       row: {

@@ -10,7 +10,7 @@
 import { localQueryOne, atomicWrite, newOperationId, type AtomicOp } from '../../../data';
 import { safeRandomUUID } from '../../crypto/uuid';
 import { getCurrentActor } from '../../auth/actor';
-import { buildInventoryLedgerOp, dispatchInventoryTxEvent, type InventoryTxRecord } from './inventoryLedgerRepository';
+import { buildInventoryLedgerOp, buildVariantBaselineIfMissing, dispatchInventoryTxEvent, type InventoryTxRecord } from './inventoryLedgerRepository';
 import { PurchaseRecord } from '../../../types';
 
 export interface StockMovementInput {
@@ -124,6 +124,30 @@ async function addInputOps(
   // 2. Update product stock cache (+ cost price when supplied, + tracking reset flag).
   productPatch.stock = resultingBalance;
   if (cost > 0) productPatch.cost_price = cost;
+  if (input.variantId) {
+    const vRow = await localQueryOne<{ stock: number }>(
+      `SELECT stock FROM product_variants WHERE id = ? AND product_id = ?;`, [input.variantId, input.productId]
+    );
+    const prodVarRow = await localQueryOne<{ variant_data_json: string | null }>(
+      `SELECT variant_data_json FROM products WHERE id = ?;`, [input.productId]
+    );
+    let vData: Array<Record<string, unknown>> = [];
+    try { if (prodVarRow?.variant_data_json) vData = JSON.parse(prodVarRow.variant_data_json); } catch {}
+    const vEntry = vData.find((v) => String(v.id) === input.variantId);
+    const currentVStock = Number(vRow?.stock ?? vEntry?.stock ?? 0) || 0;
+    const newVStock = currentVStock + delta;
+    const vBase = await buildVariantBaselineIfMissing({
+      productId: input.productId, variantId: input.variantId, variantStock: currentVStock,
+      userId, actorId, createdAt: now - 1,
+    });
+    if (vBase.op) {
+      ops.push(vBase.op);
+      productPatch.stock = (Number(productPatch.stock) || 0) + vBase.qty;
+    }
+    if (vRow) ops.push({ table: 'product_variants', op: 'update', id: input.variantId, patch: { stock: newVStock } });
+    const updatedVData = vData.map((v) => String(v.id) === input.variantId ? { ...v, stock: newVStock } : v);
+    if (prodVarRow) productPatch.variant_data_json = updatedVData.length > 0 ? JSON.stringify(updatedVData) : prodVarRow.variant_data_json;
+  }
   ops.push({ table: 'products', op: 'update', id: input.productId, patch: productPatch });
 
   // 3. Append-only ledger row (Rule 7).

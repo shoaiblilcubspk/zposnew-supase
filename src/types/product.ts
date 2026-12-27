@@ -22,6 +22,14 @@ export interface VariantData {
   colorHex?: string;
   imageUrl?: string;
   material?: string;
+  size?: string;
+  customOption?: string;
+  customValue?: string;
+  comparePrice?: number;
+  showImageSwatch?: boolean;
+  active?: boolean;
+  sortOrder?: number;
+  inventoryThreshold?: number;
 }
 
 export interface ProductModifier {
@@ -48,6 +56,9 @@ export interface Product {
   comparePrice?: number;
   tags?: string[];
   storeSlug?: string;
+  isFeatured?: boolean;
+  enableSwatches?: boolean;
+  showSwatchesOnArchive?: boolean;
   image?: string;
   taxable: boolean;
   active: boolean;

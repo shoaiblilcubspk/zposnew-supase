@@ -20,6 +20,9 @@ export type ProductFormData = {
   comparePrice: string;
   tags: string;
   storeSlug: string;
+  enableSwatches: boolean;
+  showSwatchesOnArchive: boolean;
+  isFeatured: boolean;
   taxable: boolean;
   active: boolean;
   trackInventory: boolean;
@@ -53,6 +56,9 @@ export function useProductForm(product: Product | null) {
     comparePrice: '',
     tags: '',
     storeSlug: '',
+    enableSwatches: true,
+    showSwatchesOnArchive: true,
+    isFeatured: false,
     taxable: true,
     active: true,
     trackInventory: true,
@@ -87,6 +93,9 @@ export function useProductForm(product: Product | null) {
         comparePrice: product.comparePrice != null ? String(product.comparePrice) : '',
         tags: (product.tags || []).join(', '),
         storeSlug: product.storeSlug || '',
+        enableSwatches: product.enableSwatches ?? true,
+        showSwatchesOnArchive: product.showSwatchesOnArchive ?? true,
+        isFeatured: product.isFeatured ?? false,
         taxable: product.taxable ?? true,
         active: product.active ?? true,
         trackInventory: product.trackInventory ?? true,
@@ -118,6 +127,9 @@ export function useProductForm(product: Product | null) {
         comparePrice: '',
         tags: '',
         storeSlug: '',
+        enableSwatches: true,
+        showSwatchesOnArchive: true,
+        isFeatured: false,
         taxable: true,
         active: true,
         trackInventory: true,

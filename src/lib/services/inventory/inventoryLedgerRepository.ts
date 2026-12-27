@@ -14,7 +14,7 @@
  *    the queue). Kept in the signature for source compatibility.
  */
 
-import { localQuery, insertRow, type AtomicInsert } from '../../../data';
+import { localQuery, localQueryOne, insertRow, type AtomicInsert } from '../../../data';
 import type { ISqliteTransaction } from '../../db/types';
 import { getCurrentActor } from '../../auth/actor';
 
@@ -55,6 +55,37 @@ export function buildInventoryLedgerRow(txRecord: InventoryTxRecord): Record<str
 /** Build an atomicWrite insert op for an inventory_ledger row (for use inside a bundle). */
 export function buildInventoryLedgerOp(txRecord: InventoryTxRecord): AtomicInsert {
   return { table: 'inventory_ledger', op: 'insert', row: buildInventoryLedgerRow(txRecord) };
+}
+
+/** If a variant has no ledger rows yet, seed its current stock as an INITIAL baseline
+ *  (same Rule-7 pattern as product baselines) so variant ledger sum == variant stock. */
+export async function buildVariantBaselineIfMissing(params: {
+  productId: string; variantId: string; variantStock: number;
+  userId: string; actorId?: string | null; deviceId?: string; createdAt?: number;
+}): Promise<{ op: AtomicInsert | null; rec: InventoryTxRecord | null; qty: number }> {
+  const row = await localQueryOne<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt FROM inventory_ledger WHERE product_id = ? AND variant_id = ?;`,
+    [params.productId, params.variantId]
+  );
+  if (Number(row?.cnt || 0) > 0) return { op: null, rec: null, qty: 0 };
+  const qty = Number(params.variantStock) || 0;
+  if (qty === 0) return { op: null, rec: null, qty: 0 };
+  const rec: InventoryTxRecord = {
+    id: `vbase-${params.variantId}-${Date.now()}`,
+    productId: params.productId,
+    variantId: params.variantId,
+    type: 'INITIAL',
+    quantity: qty,
+    balanceAfter: qty,
+    referenceType: 'AUDIT',
+    referenceId: params.productId,
+    deviceId: params.deviceId || '',
+    userId: params.userId,
+    actorId: params.actorId || null,
+    notes: 'Initial variant baseline (ledger seed)',
+    createdAt: params.createdAt ?? Date.now(),
+  };
+  return { op: buildInventoryLedgerOp(rec), rec, qty };
 }
 
 /** Fire the reactive UI event for a ledger row (call AFTER the bundle commits). */

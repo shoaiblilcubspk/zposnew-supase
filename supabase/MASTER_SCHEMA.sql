@@ -4755,3 +4755,167 @@ begin
 end; $$;
 revoke all on function public.catalog_customer_upsert(jsonb, uuid) from public, anon, authenticated;
 grant execute on function public.catalog_customer_upsert(jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0057_variant_stock_link.sql #######
+-- 0057_variant_stock_link.sql — Variant stock fully linked to inventory_ledger (product + variants + timeline)
+create or replace function public.sync_variant_stock_from_ledger()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_prod_stock numeric;
+  v_var_stock numeric;
+begin
+  -- Product stock cache = sum of ALL ledger rows for the product (variant + product-level).
+  select coalesce(sum(l.quantity),0) into v_prod_stock
+    from public.inventory_ledger l where l.product_id::text = NEW.product_id::text;
+  update public.products set stock = v_prod_stock, updated_at = now()
+   where id::text = NEW.product_id::text;
+
+  if NEW.variant_id is not null then
+    select coalesce(sum(l.quantity),0) into v_var_stock
+      from public.inventory_ledger l
+     where l.product_id::text = NEW.product_id::text
+       and l.variant_id::text = NEW.variant_id::text;
+    update public.product_variants set stock = v_var_stock, updated_at = now()
+     where id::text = NEW.variant_id::text;
+    update public.products p
+       set variant_data_json = (
+         select jsonb_agg(case when e->>'id' = NEW.variant_id::text
+                               then jsonb_set(e, '{stock}', to_jsonb(v_var_stock))
+                               else e end)::text
+           from jsonb_array_elements(p.variant_data_json::jsonb) e
+       )
+     where p.id::text = NEW.product_id::text
+       and p.variant_data_json is not null
+       and p.variant_data_json::text not in ('', 'null')
+       and p.variant_data_json::text like '%' || NEW.variant_id::text || '%';
+  end if;
+  return NEW;
+end; $$;
+
+drop trigger if exists trg_variant_stock_from_ledger on public.inventory_ledger;
+create trigger trg_variant_stock_from_ledger after insert on public.inventory_ledger
+  for each row execute function public.sync_variant_stock_from_ledger();
+
+-- One-time backfill: give every variant its own ledger baseline (from existing variant stock)
+-- and sync product_variants + variant_data_json + products.stock from ledger truth.
+do $$
+declare
+  p record; v jsonb; vid uuid; v_stock numeric; v_sum numeric; v_cnt int; v_newjson text;
+begin
+  perform set_config('app.catalog_sync','1',true);
+  for p in
+    select id, variant_data_json from public.products
+     where variant_data_json is not null and variant_data_json::text not in ('', 'null', '[]')
+       and variant_data_json::text like '%"id"%'
+  loop
+    begin
+      for v in select value from jsonb_array_elements(p.variant_data_json::jsonb) loop
+        vid := nullif(v->>'id','')::uuid;
+        if vid is null then continue; end if;
+        v_stock := coalesce((v->>'stock')::numeric, 0);
+        select count(*), coalesce(sum(quantity),0) into v_cnt, v_sum
+          from public.inventory_ledger
+         where product_id::text = p.id::text and variant_id::text = vid::text;
+        if v_cnt = 0 then
+          if v_stock <> 0 then
+            insert into public.inventory_ledger(id, operation_id, product_id, variant_id, type, quantity, reference_type, reference_id, user_id, actor_id, notes, created_at)
+            values (gen_random_uuid(), md5('variant-baseline:'||p.id::text||':'||vid::text)::uuid, p.id, vid,
+              'INITIAL', v_stock, 'AUDIT', p.id::text, 'system', null,
+              'Variant initial baseline (migrated from variant stock)', now())
+            on conflict (operation_id) do nothing;
+          end if;
+          v_sum := v_stock;
+        end if;
+        insert into public.product_variants(id, operation_id, product_id, name, sku, cost_price, retail_price, stock, inventory_threshold, active, created_at, updated_at)
+        values (vid, md5('variant-row:'||vid::text)::uuid, p.id,
+          coalesce(nullif(v->>'cardTitle',''), nullif(v->>'option1',''), 'Default'),
+          nullif(v->>'sku',''), coalesce((v->>'cost')::numeric,0), coalesce((v->>'price')::numeric,0),
+          v_sum, 0, 1, now(), now())
+        on conflict (id) do update set stock = excluded.stock, updated_at = now();
+        select jsonb_agg(case when e->>'id' = vid::text then jsonb_set(e, '{stock}', to_jsonb(v_sum)) else e end)::text
+          into v_newjson
+          from jsonb_array_elements(p.variant_data_json::jsonb) e;
+      end loop;
+    exception when others then
+      continue;
+    end;
+    update public.products
+       set variant_data_json = coalesce(v_newjson, variant_data_json),
+           stock = coalesce((select sum(l.quantity) from public.inventory_ledger l where l.product_id::text = p.id::text), 0),
+           updated_at = now()
+     where id = p.id;
+  end loop;
+end $$;
+
+
+-- ####### SOURCE: supabase/migrations/0058_product_storefront_flags.sql #######
+-- 0058_product_storefront_flags.sql — swatch/featured flags linked POS -> e-store storefront
+alter table public.products add column if not exists enable_swatches boolean not null default true;
+alter table public.products add column if not exists show_swatches_on_archive boolean not null default true;
+alter table public.products add column if not exists is_featured boolean not null default false;
+create or replace function public.enqueue_catalog_change()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store_pid uuid; v_store_vid uuid; v_type text; v_payload jsonb; v_store_parent uuid;
+begin
+  if coalesce(current_setting('app.catalog_sync', true), '') = '1' then return coalesce(NEW, OLD); end if;
+  if TG_TABLE_NAME = 'products' then
+    select store_product_id into v_store_pid from channel_catalog_map where pos_product_id = NEW.id and store_variant_id is null limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null then 'product_delete' else 'product_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'store_product_id', v_store_pid, 'pos_product_id', NEW.id,
+      'name', NEW.name, 'sku', NEW.sku, 'barcode', NEW.barcode,
+      'price', NEW.retail_price, 'compare_price', NEW.compare_price, 'cost', NEW.cost_price,
+      'description', NEW.description, 'short_description', NEW.short_description,
+      'store_slug', NEW.store_slug, 'tags_json', NEW.tags_json, 'active', NEW.active,
+      'is_service', NEW.is_service, 'is_featured', NEW.is_featured,
+      'enable_swatches', NEW.enable_swatches, 'show_swatches_on_archive', NEW.show_swatches_on_archive,
+      'min_stock_alert', NEW.min_stock_alert,
+      'image_hash', NEW.image_hash, 'variants_json', NEW.variants_json, 'variant_data_json', NEW.variant_data_json,
+      'category_ids', public.catalog_product_category_ids(NEW.id),
+      'primary_category_id', public.catalog_product_primary_category(NEW.id));
+  elsif TG_TABLE_NAME = 'product_variants' then
+    select store_product_id, store_variant_id into v_store_pid, v_store_vid from channel_catalog_map where pos_variant_id = NEW.id limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null or NEW.active = 0 then 'variant_delete' else 'variant_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'store_product_id', v_store_pid,
+      'store_variant_id', v_store_vid, 'variant_id', v_store_vid, 'name', NEW.name, 'sku', NEW.sku,
+      'barcode', NEW.barcode, 'price', NEW.retail_price, 'compare_price', NEW.compare_price,
+      'stock', NEW.stock, 'color', NEW.color, 'color_hex', NEW.color_hex, 'size', NEW.size, 'material', NEW.material,
+      'custom_option', NEW.custom_option, 'custom_value', NEW.custom_value,
+      'sort_order', NEW.sort_order, 'image_url', NEW.image_url, 'image_hash', NEW.image_hash,
+      'inventory_threshold', NEW.inventory_threshold, 'active', NEW.active);
+  elsif TG_TABLE_NAME = 'categories' then
+    select store_category_id into v_store_pid from channel_category_map where pos_category_id = NEW.id limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null then 'category_delete' else 'category_upsert' end;
+    if NEW.parent_id is not null then select store_category_id into v_store_parent from channel_category_map where pos_category_id = NEW.parent_id limit 1; end if;
+    v_payload := jsonb_build_object('type', v_type, 'store_category_id', v_store_pid,
+      'name', NEW.name, 'slug', NEW.slug, 'description', NEW.description,
+      'image_url', NEW.image_url, 'store_parent_id', v_store_parent,
+      'sort_order', NEW.sort_order, 'active', NEW.active);
+  elsif TG_TABLE_NAME = 'variant_presets' then
+    v_type := case when NEW.deleted_at is not null then 'preset_delete' else 'preset_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'preset_id', NEW.id, 'name', NEW.name,
+      'attribute', NEW.attribute, 'values', NEW.values_json, 'options_json', NEW.options_json);
+  elsif TG_TABLE_NAME = 'product_images' then
+    if TG_OP = 'DELETE' then
+      select store_product_id into v_store_pid from channel_catalog_map where pos_product_id = OLD.product_id and store_variant_id is null limit 1;
+      if v_store_pid is null then return OLD; end if;
+      v_payload := jsonb_build_object('type', 'image_delete', 'store_product_id', v_store_pid,
+        'image_hash', OLD.image_hash, 'storage_path', OLD.storage_path, 'mime_type', OLD.mime_type, 'file_size', OLD.file_size);
+    else
+      select store_product_id into v_store_pid from channel_catalog_map where pos_product_id = NEW.product_id and store_variant_id is null limit 1;
+      if v_store_pid is null then return NEW; end if;
+      v_payload := jsonb_build_object('type', 'image_upsert', 'store_product_id', v_store_pid,
+        'image_hash', NEW.image_hash, 'storage_path', NEW.storage_path, 'mime_type', NEW.mime_type,
+        'file_size', NEW.file_size,
+        'is_primary', coalesce((select image_hash = NEW.image_hash from products where id = NEW.product_id), false));
+    end if;
+  else
+    return coalesce(NEW, OLD);
+  end if;
+  insert into channel_sync_outbox (event_type, payload) values (v_type, v_payload);
+  return coalesce(NEW, OLD);
+end; $$;

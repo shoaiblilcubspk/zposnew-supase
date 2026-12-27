@@ -15,7 +15,7 @@ import { resolveCategoryOp, resolveSupplierOp } from './catalogResolvers';
 import { mapSqliteProduct, serializeProductColumns } from './productMapper';
 import { resolveImageRecord, deleteOrphanImage, isImageHash } from '../../media/localImageStore';
 import { buildCreateStockOps, buildUpdateStockOps, dispatchProductStockEvents } from './productStockOps';
-import { buildInventoryLedgerOp, type InventoryTxRecord } from '../inventory/inventoryLedgerRepository';
+import { buildInventoryLedgerOp, buildVariantBaselineIfMissing, type InventoryTxRecord } from '../inventory/inventoryLedgerRepository';
 import { buildPriceHistoryOp } from '../priceHistoryService';
 
 export { mapSqliteProduct };
@@ -36,6 +36,46 @@ export async function getAllProducts(): Promise<Product[]> {
 export async function getProductById(id: string): Promise<Product | null> {
   const row = await localQueryOne<any>(`${PRODUCT_SELECT} WHERE p.id = ?;`, [id]);
   return row ? mapSqliteProduct(row) : null;
+}
+
+function variantToRow(vd: any, productId: string, idx: number, fallbackPrice: number, fallbackCost: number) {
+  const option1 = String(vd.option1 || '');
+  const parsed: Record<string, string> = {};
+  for (const raw of [vd.option1, vd.option2, vd.option3].filter(Boolean)) {
+    const s = String(raw); const i = s.indexOf(':');
+    const axis = (i >= 0 ? s.slice(0, i) : '').trim().toLowerCase();
+    const val = (i >= 0 ? s.slice(i + 1) : s).trim();
+    if (!val) continue;
+    if (axis.includes('color') || axis.includes('colour')) parsed.color = val;
+    else if (axis.includes('size') || axis.includes('age')) parsed.size = val;
+    else if (axis.includes('material')) parsed.material = val;
+    else if (axis) { if (!parsed.custom_option) { parsed.custom_option = axis; parsed.custom_value = val; } }
+  }
+  const name = String(vd.cardTitle || option1.replace(/^[^:]+:\s*/, '') || 'Default');
+  const price = vd.priceOverride !== undefined && vd.priceOverride !== null ? Number(vd.priceOverride) : fallbackPrice;
+  const compare = vd.comparePrice !== undefined && vd.comparePrice !== null ? Number(vd.comparePrice) : null;
+  return {
+    id: String(vd.id),
+    product_id: productId,
+    name,
+    color: vd.color || parsed.color || null,
+    color_hex: vd.colorHex || null,
+    size: vd.size || parsed.size || null,
+    material: vd.material || parsed.material || null,
+    custom_option: vd.customOption || parsed.custom_option || null,
+    custom_value: vd.customValue || parsed.custom_value || null,
+    sku: vd.sku || null,
+    barcode: vd.barcode || null,
+    cost_price: vd.cost !== undefined && vd.cost !== null ? Number(vd.cost) : fallbackCost,
+    retail_price: price,
+    compare_price: compare,
+    stock: Number(vd.stock) || 0,
+    image_url: vd.imageUrl || null,
+    show_image_swatch: vd.imageUrl ? 1 : 0,
+    sort_order: vd.sortOrder !== undefined ? Number(vd.sortOrder) : idx,
+    inventory_threshold: vd.inventoryThreshold !== undefined ? Number(vd.inventoryThreshold) : 0,
+    active: vd.active === false ? 0 : 1,
+  };
 }
 
 export async function createProduct(
@@ -98,6 +138,9 @@ export async function createProduct(
     compare_price: product.comparePrice ?? null,
     tags_json: product.tags && product.tags.length > 0 ? JSON.stringify(product.tags) : null,
     store_slug: product.storeSlug || null,
+    enable_swatches: product.enableSwatches === false ? 0 : 1,
+    show_swatches_on_archive: product.showSwatchesOnArchive === false ? 0 : 1,
+    is_featured: product.isFeatured ? 1 : 0,
     stock: initialStock,
     min_stock_alert: product.minStock || 5,
     track_inventory: product.trackInventory ? 1 : 0,
@@ -130,21 +173,42 @@ export async function createProduct(
     });
   }
 
-  // Append-only INITIAL stock ledger row (Rule 7) + purchase_records log, inside the bundle (§1.5.6).
-  const stockBundle = buildCreateStockOps({
-    productId: id,
-    productName: product.name,
-    sku: product.sku,
-    initialStock,
-    cost: product.cost || 0,
-    price: product.price || 0,
-    supplierName: sup.created?.name || product.supplier,
-    supplierId: sup.id,
-    trackInventory: Boolean(product.trackInventory),
-    userId: actorName,
-    now,
-  });
-  ops.push(...stockBundle.ops);
+  // Variants: create product_variants rows + per-variant INITIAL ledger baselines (variant stock = truth).
+  const createVariants = (product.variantData || []) as any[];
+  let stockBundle: ReturnType<typeof buildCreateStockOps> = { ops: [], ledgerRec: null, purchaseRec: null };
+  if (createVariants.length > 0) {
+    let totalVariantStock = 0;
+    createVariants.forEach((vd, idx) => {
+      if (!vd?.id) return;
+      const row = variantToRow(vd, id, idx, product.price || 0, product.cost || 0);
+      totalVariantStock += Number(row.stock) || 0;
+      ops.push({ table: 'product_variants', op: 'insert', row: { ...row, operation_id: safeRandomUUID(), created_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString() } });
+      if (Number(row.stock) !== 0 && product.trackInventory) {
+        ops.push(buildInventoryLedgerOp({
+          id: safeRandomUUID(), productId: id, variantId: row.id, type: 'INITIAL', quantity: Number(row.stock),
+          balanceAfter: Number(row.stock), referenceType: 'AUDIT', referenceId: id, deviceId: '',
+          userId: actorName, actorId: actor.id || null, notes: `Variant initial baseline (${row.name})`, createdAt: now,
+        }));
+      }
+    });
+    ops.push({ table: 'products', op: 'update', id, patch: { stock: product.trackInventory ? totalVariantStock : initialStock } });
+  } else {
+    // Append-only INITIAL stock ledger row (Rule 7) + purchase_records log, inside the bundle (§1.5.6).
+    stockBundle = buildCreateStockOps({
+      productId: id,
+      productName: product.name,
+      sku: product.sku,
+      initialStock,
+      cost: product.cost || 0,
+      price: product.price || 0,
+      supplierName: sup.created?.name || product.supplier,
+      supplierId: sup.id,
+      trackInventory: Boolean(product.trackInventory),
+      userId: actorName,
+      now,
+    });
+    ops.push(...stockBundle.ops);
+  }
 
   try {
     await atomicWrite(ops, { operation_id, action: 'create_product' });
@@ -226,6 +290,9 @@ export async function updateProduct(
       compare_price: merged.comparePrice ?? null,
       tags_json: merged.tags && merged.tags.length > 0 ? JSON.stringify(merged.tags) : null,
       store_slug: merged.storeSlug || null,
+      enable_swatches: merged.enableSwatches === false ? 0 : 1,
+      show_swatches_on_archive: merged.showSwatchesOnArchive === false ? 0 : 1,
+      is_featured: merged.isFeatured ? 1 : 0,
       stock: newStock,
       min_stock_alert: merged.minStock || 5,
       track_inventory: merged.trackInventory ? 1 : 0,
@@ -320,6 +387,30 @@ export async function updateProduct(
   const variantPurchaseRecs: PurchaseRecord[] = [];
   const oldVariants = existing.variantData || [];
   const newVariants = merged.variantData || [];
+  const existingVariantRows = await localQuery<{ id: string }>(`SELECT id FROM product_variants WHERE product_id = ?;`, [id]);
+  const existingVariantIds = new Set((existingVariantRows || []).map((r) => String(r.id)));
+  // Keep product_variants rows (and e-store sync payload) aligned with the editor fields.
+  (newVariants as any[]).forEach((nv, idx) => {
+    if (!nv?.id) return;
+    const row = variantToRow(nv, id, idx, merged.price || 0, merged.cost || 0);
+    if (existingVariantIds.has(String(nv.id))) {
+      ops.push({ table: 'product_variants', op: 'update', id: String(nv.id), patch: {
+        name: row.name, color: row.color, color_hex: row.color_hex, size: row.size, material: row.material,
+        custom_option: row.custom_option, custom_value: row.custom_value, sku: row.sku, barcode: row.barcode,
+        cost_price: row.cost_price, retail_price: row.retail_price, compare_price: row.compare_price,
+        image_url: row.image_url, show_image_swatch: row.show_image_swatch, sort_order: row.sort_order,
+        inventory_threshold: row.inventory_threshold, active: row.active, stock: row.stock,
+      } });
+    } else {
+      ops.push({ table: 'product_variants', op: 'insert', row: { ...row, operation_id: safeRandomUUID(), created_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString() } });
+      existingVariantIds.add(String(nv.id));
+    }
+  });
+  const ledgerAggForVariants = await localQueryOne<{ bal: number }>(
+    `SELECT COALESCE(SUM(quantity), 0) AS bal FROM inventory_ledger WHERE product_id = ?;`, [id]
+  );
+  let runningLedgerStock = (Number(ledgerAggForVariants?.bal) || 0) + (Number(stockBundle.ledgerRec?.quantity) || 0);
+  let variantLedgerTouched = false;
   for (const nv of newVariants as any[]) {
     if (!nv?.id) continue;
     const ov = (oldVariants as any[]).find((v: any) => v.id === nv.id);
@@ -345,6 +436,31 @@ export async function updateProduct(
         cashier_id: actor.id,
       },
     });
+    // Seed variant INITIAL baseline if this variant has no ledger rows yet.
+    const vBase = await buildVariantBaselineIfMissing({
+      productId: id, variantId: nv.id, variantStock: oldVStock,
+      userId: actorName, actorId: actor.id || null, createdAt: now - 1,
+    });
+    if (vBase.op) { ops.push(vBase.op); runningLedgerStock += vBase.qty; }
+    // Link variant stock change to central inventory_ledger + product_variants cache.
+    ops.push(buildInventoryLedgerOp({
+      id: safeRandomUUID(),
+      productId: id,
+      variantId: nv.id,
+      type: diff > 0 ? 'RESTOCK' : 'ADJUSTMENT',
+      quantity: diff,
+      balanceAfter: newVStock,
+      referenceType: 'ADJUSTMENT',
+      referenceId: 'MANUAL_EDIT',
+      deviceId: '',
+      userId: actorName,
+      actorId: actor.id || null,
+      notes: `Variant Stock Edit (${label || 'variant'}: ${oldVStock} -> ${newVStock})`,
+      createdAt: now,
+    }));
+    ops.push({ table: 'product_variants', op: 'update', id: nv.id, patch: { stock: newVStock } });
+    runningLedgerStock += diff;
+    variantLedgerTouched = true;
     const purchaseId = safeRandomUUID();
     const recordType = diff > 0 ? 'Stock IN' : 'Adjustment';
     ops.push({
@@ -387,6 +503,10 @@ export async function updateProduct(
       date: new Date(now),
       type: recordType as any,
     });
+  }
+
+  if (variantLedgerTouched) {
+    ops.push({ table: 'products', op: 'update', id, patch: { stock: runningLedgerStock } });
   }
 
   // Price/cost change audit (append-only), inside the SAME bundle so it can never half-save.
