@@ -50,7 +50,6 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
   const [bulkCompare, setBulkCompare] = useState('');
   const [bulkStock, setBulkStock] = useState('');
   const [bulkColor, setBulkColor] = useState('#111827');
-  const [bulkImage, setBulkImage] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -147,14 +146,6 @@ export function VariantsBuilder({ formData, setFormData, variants, setVariants, 
           <p className="text-[11px] text-neutral-500">Same as e-store: options, presets, colors, swatches, images, price, stock &amp; barcode</p>
         </div>
         <div className="flex gap-1.5">
-          <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
-            <input type="checkbox" checked={Boolean(formData.enableSwatches)} onChange={(e) => setFormData((p) => ({ ...p, enableSwatches: e.target.checked }))} />
-            Visual swatches
-          </label>
-          <label className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
-            <input type="checkbox" checked={Boolean(formData.showSwatchesOnArchive)} onChange={(e) => setFormData((p) => ({ ...p, showSwatchesOnArchive: e.target.checked }))} />
-            Swatches on catalog
-          </label>
           <Button type="button" variant="secondary" size="sm" onClick={() => setVariants([...variants, { name: '', options: [], optionsRaw: '' }])} className="!h-8 !px-2.5 !rounded-md !text-[12px] !font-medium">
             Add Variant Option
           </Button>
