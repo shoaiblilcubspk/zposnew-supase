@@ -30,6 +30,7 @@ Full binding manual: `docs/AGENTS_FULL.md` — read only when needed.
 - Never bypass bundle/sync layer or edit applied migrations.
 - Do not read `.env` / secrets files.
 - After work: run typecheck + lint; fix errors yourself.
+- STRICT ERROR RULE: never swallow errors silently — every catch must log via console.error (with context) and surface user feedback; global window error/unhandledrejection logging in `src/main.tsx` must stay active.
 - Answer short, direct (Roman Urdu ok).
 
 ## Low-usage mode
