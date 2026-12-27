@@ -70,16 +70,15 @@ export function StoreSyncConnection() {
     }
   };
 
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const persist = async (overrides: Partial<SyncConfig> = {}) => {
     setBusy(true);
     setMessage(null);
     try {
       const { data, error } = await getSupabase().rpc('set_channel_sync_config', {
-        p_estore_url: estoreUrl.trim(),
-        p_estore_secret: estoreSecret.trim(),
-        p_pos_sync_secret: posSecret.trim(),
-        p_enabled: enabled,
+        p_estore_url: (overrides.estore_url ?? estoreUrl).trim(),
+        p_estore_secret: (overrides.estore_secret ?? estoreSecret).trim(),
+        p_pos_sync_secret: (overrides.pos_sync_secret ?? posSecret).trim(),
+        p_enabled: overrides.enabled ?? enabled,
       });
       if (error) throw error;
       const cfg = (Array.isArray(data) ? data[0] : data) as Partial<SyncConfig> | null;
@@ -91,10 +90,27 @@ export function StoreSyncConnection() {
       }
       setMessage({ type: 'ok', text: 'Store sync settings saved.' });
     } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Save failed' });
+      setEnabled(enabled);
+      setMessage({
+        type: 'error',
+        text: err instanceof Error
+          ? `${err.message} (cloud sign-in required for settings)` 
+          : 'Save failed',
+      });
     } finally {
       setBusy(false);
     }
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persist();
+  };
+
+  const onToggleEnabled = (checked: boolean) => {
+    if (busy || loading) return;
+    setEnabled(checked);
+    void persist({ enabled: checked });
   };
 
   return (
@@ -105,12 +121,19 @@ export function StoreSyncConnection() {
           <input
             type="checkbox"
             checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
+            onChange={(e) => onToggleEnabled(e.target.checked)}
             disabled={loading || busy}
             className="cursor-pointer"
           />
           Enabled
         </label>
+      </div>
+
+      <div className="mb-3 rounded border border-white/[0.06] bg-white/[0.02] p-2.5 text-[11px] leading-relaxed">
+        <div className="mb-1 font-semibold">Guide — kya kahan se copy karke kahan paste karna hai</div>
+        <div>1) Neeche section 1 se <b>POS Sync URL</b> aur <b>POS Sync Secret</b> copy karein → e-store Admin → Shop Settings → POS Inventory Sync ke section 1 mein paste karein.</div>
+        <div>2) e-store Shop Settings ke section 2 se <b>Store Sync URL</b> aur <b>Store Sync Secret</b> copy karein → neeche section 2 mein paste karein.</div>
+        <div>3) Dono jagah <b>Enabled</b> ON karke Save karein.</div>
       </div>
 
       <div className="mb-3 rounded border border-white/[0.06] p-2.5">
