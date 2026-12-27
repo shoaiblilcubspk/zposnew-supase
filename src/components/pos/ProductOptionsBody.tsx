@@ -1,6 +1,7 @@
 import { Product, ProductVariant, CartAddonItem, ProductAddon } from '../../types';
 import { Plus, Minus } from 'lucide-react';
 import { formatCurrency } from '../../lib/currencies';
+import { ProductThumb } from '../../shared/ui/ProductThumb';
 
 interface ProductOptionsBodyProps {
   product: Product;
@@ -53,8 +54,25 @@ function VariantOptionsSelector({
   selectedVariants: Record<string, string>;
   setSelectedVariants: (v: Record<string, string>) => void;
 }) {
-  const dims = product.variants || [];
   const variantData = product.variantData || [];
+  const dims = (() => {
+    const base = (product.variants || []).filter((d) => d && d.name && Array.isArray(d.options) && d.options.length > 0);
+    if (base.length > 0) return base;
+    // Fallback: derive option axes from variant_data_json labels ("Size: 20 in")
+    const map = new Map<string, string[]>();
+    for (const vd of variantData) {
+      const r = vd as unknown as Record<string, unknown>;
+      for (const key of ['option1', 'option2', 'option3']) {
+        const raw = String(r[key] || ''); const i = raw.indexOf(':');
+        if (i <= 0) continue;
+        const name = raw.slice(0, i).trim(); const val = raw.slice(i + 1).trim();
+        if (!name || !val) continue;
+        if (!map.has(name)) map.set(name, []);
+        if (!map.get(name)!.includes(val)) map.get(name)!.push(val);
+      }
+    }
+    return Array.from(map.entries()).map(([name, options]) => ({ name, options }));
+  })();
 
   const optionAvailability = (dimIndex: number, dimName: string, option: string): boolean => {
     if (variantData.length === 0) return true;
@@ -141,7 +159,9 @@ function VariantOptionsSelector({
       {(previewImage || selectedRow) && (
         <div className="flex items-center gap-3 rounded-lg border border-neutral-200 dark:border-white/[0.08] p-2.5 bg-neutral-50/60 dark:bg-white/[0.02]">
           {previewImage && (
-            <img src={previewImage} alt={selectedRow?.cardTitle || product.name} className="w-14 h-14 rounded-md object-cover border border-neutral-200 dark:border-white/10 shrink-0" />
+            <div className="w-14 h-14 rounded-md overflow-hidden border border-neutral-200 dark:border-white/10 shrink-0">
+              <ProductThumb image={previewImage} alt={selectedRow?.cardTitle || product.name} imgClassName="w-full h-full object-cover" />
+            </div>
           )}
           <div className="min-w-0">
             <div className="text-[12px] font-semibold text-neutral-900 dark:text-white truncate">{selectedRow?.cardTitle || selectedLabels.join(' / ') || product.name}</div>

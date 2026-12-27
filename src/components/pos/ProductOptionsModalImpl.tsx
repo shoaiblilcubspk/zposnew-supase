@@ -69,7 +69,7 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
         size: vd.size || row.size || undefined,
         material: vd.material || row.material || undefined,
         imageUrl: vd.imageUrl || row.image_url || undefined,
-        stock: row.stock !== undefined && row.stock !== null ? Number(row.stock) : vd.stock,
+        stock: Math.max(Number(vd.stock) || 0, row.stock !== undefined && row.stock !== null ? Number(row.stock) : 0),
         sku: vd.sku || row.sku || undefined,
         barcode: vd.barcode || row.barcode || undefined,
         priceOverride: vd.priceOverride ?? (row.retail_price !== null && row.retail_price !== undefined ? Number(row.retail_price) : undefined),
