@@ -40,7 +40,7 @@ function parseAxisValue(label: string): { key: 'color' | 'size' | 'material' | '
   return { key: 'custom', value, axis };
 }
 
-export function VariantsBuilder({ formData, setFormData, variants, setVariants, variantData, setVariantData }: VariantsBuilderProps) {
+export function VariantsBuilder({ formData, variants, setVariants, variantData, setVariantData }: VariantsBuilderProps) {
   const [presets, setPresets] = useState<VariantPresetRow[]>([]);
   const [meta, setMeta] = useState<Record<string, { hex?: string; imageUrl?: string }>>({});
   const [mediaIndex, setMediaIndex] = useState<number | null>(null);

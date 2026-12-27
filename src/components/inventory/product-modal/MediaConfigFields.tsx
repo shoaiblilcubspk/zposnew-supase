@@ -57,7 +57,7 @@ export function MediaConfigFields(props: ProductFormFieldsProps) {
       </div>
 
       <div className="pt-4 border-t border-neutral-200 dark:border-white/[0.08] flex flex-wrap gap-4 sm:gap-6">
-        {['taxable', 'active'].map((field) => (
+        {['taxable', 'active', 'isFeatured'].map((field) => (
           <label key={field} className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
@@ -67,7 +67,7 @@ export function MediaConfigFields(props: ProductFormFieldsProps) {
               className="w-4 h-4 rounded border-neutral-300 dark:border-white/10 text-primary"
             />
             <span className="text-[12.5px] font-semibold text-neutral-800 dark:text-neutral-200 uppercase tracking-wider">
-              {field === 'taxable' ? "Taxable" : "Active Item"}
+              {field === 'taxable' ? "Taxable" : field === 'isFeatured' ? "Featured" : "Active Item"}
             </span>
           </label>
         ))}
