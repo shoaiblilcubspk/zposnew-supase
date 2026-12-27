@@ -62,6 +62,19 @@ export function VariantsBuilder({ formData, variants, setVariants, variantData, 
     return () => { active = false; };
   }, []);
 
+  // One product barcode -> locked to ALL variants (edit only at product Barcode/EAN field).
+  useEffect(() => {
+    const bc = String(formData.barcode || '').trim().toUpperCase();
+    setVariantData((prev) => {
+      let changed = false;
+      const next = prev.map((vd) => {
+        if (String(vd.barcode || '') !== bc) { changed = true; return { ...vd, barcode: bc }; }
+        return vd;
+      });
+      return changed ? next : prev;
+    });
+  }, [formData.barcode, setVariantData]);
+
   const updateVariant = (idx: number, patch: Partial<VariantData>) => {
     setVariantData((prev) => prev.map((v, i) => (i === idx ? { ...v, ...patch } : v)));
   };
@@ -288,7 +301,7 @@ export function VariantsBuilder({ formData, variants, setVariants, variantData, 
                   <td className="px-2 py-1.5 w-[80px]"><input type="number" value={vd.comparePrice ?? ''} onChange={(e) => updateVariant(idx, { comparePrice: e.target.value ? Number(e.target.value) : undefined })} placeholder="0" className={inputCls} /></td>
                   <td className="px-2 py-1.5 w-[65px]"><input type="number" value={vd.stock ?? ''} onChange={(e) => updateVariant(idx, { stock: e.target.value ? parseInt(e.target.value, 10) : 0 })} placeholder="0" className={inputCls} /></td>
                   <td className="px-2 py-1.5 w-[95px]"><input type="text" value={vd.sku || ''} onChange={(e) => updateVariant(idx, { sku: e.target.value })} placeholder="SKU" className={inputCls} /></td>
-                  <td className="px-2 py-1.5 w-[95px]"><input type="text" value={vd.barcode || ''} onChange={(e) => updateVariant(idx, { barcode: e.target.value })} placeholder="Barcode" className={inputCls} /></td>
+                  <td className="px-2 py-1.5 w-[110px]"><input type="text" value={formData.barcode || ''} readOnly disabled title="Product barcode — applies to all variants (edit at Barcode/EAN field)" placeholder="Product barcode" className={`${inputCls} opacity-70 cursor-not-allowed font-mono`} /></td>
                   <td className="px-2 py-1.5">
                     <div className="flex items-center gap-1 w-[140px]">
                       {vd.imageUrl ? (

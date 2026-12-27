@@ -38,7 +38,7 @@ export async function getProductById(id: string): Promise<Product | null> {
   return row ? mapSqliteProduct(row) : null;
 }
 
-function variantToRow(vd: any, productId: string, idx: number, fallbackPrice: number, fallbackCost: number) {
+function variantToRow(vd: any, productId: string, idx: number, fallbackPrice: number, fallbackCost: number, fallbackBarcode?: string | null) {
   const option1 = String(vd.option1 || '');
   const parsed: Record<string, string> = {};
   for (const raw of [vd.option1, vd.option2, vd.option3].filter(Boolean)) {
@@ -65,7 +65,7 @@ function variantToRow(vd: any, productId: string, idx: number, fallbackPrice: nu
     custom_option: vd.customOption || parsed.custom_option || null,
     custom_value: vd.customValue || parsed.custom_value || null,
     sku: vd.sku || null,
-    barcode: vd.barcode || null,
+    barcode: (fallbackBarcode && String(fallbackBarcode).trim()) || vd.barcode || null,
     cost_price: vd.cost !== undefined && vd.cost !== null ? Number(vd.cost) : fallbackCost,
     retail_price: price,
     compare_price: compare,
@@ -180,7 +180,7 @@ export async function createProduct(
     let totalVariantStock = 0;
     createVariants.forEach((vd, idx) => {
       if (!vd?.id) return;
-      const row = variantToRow(vd, id, idx, product.price || 0, product.cost || 0);
+      const row = variantToRow(vd, id, idx, product.price || 0, product.cost || 0, product.barcode || null);
       totalVariantStock += Number(row.stock) || 0;
       ops.push({ table: 'product_variants', op: 'insert', row: { ...row, operation_id: safeRandomUUID(), created_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString() } });
       if (Number(row.stock) !== 0 && product.trackInventory) {
@@ -392,7 +392,7 @@ export async function updateProduct(
   // Keep product_variants rows (and e-store sync payload) aligned with the editor fields.
   (newVariants as any[]).forEach((nv, idx) => {
     if (!nv?.id) return;
-    const row = variantToRow(nv, id, idx, merged.price || 0, merged.cost || 0);
+    const row = variantToRow(nv, id, idx, merged.price || 0, merged.cost || 0, merged.barcode || null);
     if (existingVariantIds.has(String(nv.id))) {
       ops.push({ table: 'product_variants', op: 'update', id: String(nv.id), patch: {
         name: row.name, color: row.color, color_hex: row.color_hex, size: row.size, material: row.material,

@@ -87,7 +87,10 @@ export function useProductDetailHistory({
         ? (h.createdAt instanceof Date ? h.createdAt : new Date(typeof h.createdAt === 'number' ? h.createdAt : Number(h.createdAt)))
         : (h.timestamp ? (h.timestamp instanceof Date ? h.timestamp : new Date(Number(h.timestamp))) : new Date());
 
-      const userDisplay = h.userId || h.user || h.cashierName || h.cashier_name || h.user_id || getCurrentActor().name;
+      const rawUser = String(h.userId || h.user || h.cashierName || h.cashier_name || h.user_id || '').trim();
+      const badUser = !rawUser || ['system', 'unknown', 'null', 'estore', 'migration', 'auto'].includes(rawUser.toLowerCase());
+      const actorName = String(getCurrentActor().name || '').trim();
+      const userDisplay = badUser ? (actorName && !['system', 'unknown'].includes(actorName.toLowerCase()) ? actorName : 'Administrator') : rawUser;
 
       history.push({
         id: h.id,

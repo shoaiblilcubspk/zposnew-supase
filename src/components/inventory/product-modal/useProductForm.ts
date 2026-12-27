@@ -107,7 +107,7 @@ export function useProductForm(product: Product | null) {
         expiryAlertDays: (product.expiryAlertDays !== undefined ? product.expiryAlertDays : 90).toString(),
       });
       setVariants((product.variants || []).map(v => ({ ...v, optionsRaw: '' })));
-      setVariantData(product.variantData || []);
+      setVariantData((product.variantData || []).map((vd: any) => ({ ...vd, barcode: product.barcode || vd.barcode || '' })));
       setModifiers(product.modifiers || []);
       setProductAddons(product.productAddons || []);
     } else {
@@ -209,6 +209,10 @@ export function useProductForm(product: Product | null) {
       ...prev,
       [name]: type === 'checkbox' ? (e.target as HTMLInputElement).checked : finalValue
     }));
+    if (name === 'barcode') {
+      const bc = String(finalValue || '').trim().toUpperCase();
+      setVariantData(prev => prev.map(vd => ({ ...vd, barcode: bc })));
+    }
   };
 
   const generateBarcode = () => {
