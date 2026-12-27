@@ -208,7 +208,7 @@ export const paymentModesService = {
 export async function getAllStandalonePayments(): Promise<any[]> {
   const { localQuery } = await import('../../data');
   const rows = await localQuery<any>(
-    `SELECT id, sale_id, mode_code, amount, reference, created_at
+    `SELECT id, sale_id, mode_code, amount, reference, user_id, actor_id, created_at
      FROM payments
      WHERE sale_id IS NULL
      ORDER BY created_at DESC;`
@@ -230,6 +230,8 @@ export async function getAllStandalonePayments(): Promise<any[]> {
       paymentType: r.mode_code || 'cash',
       direction: amount < 0 || isRefund ? 'out' : 'in',
       note: r.reference,
+      user: r.user_id || undefined,
+      actorId: r.actor_id || undefined,
       createdAt: r.created_at ? new Date(r.created_at) : new Date(),
     };
   });

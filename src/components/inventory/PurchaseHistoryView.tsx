@@ -29,6 +29,8 @@ export function PurchaseHistory() {
     usersList,
     dateRange,
     setDateRange,
+    showDeletedProducts,
+    setShowDeletedProducts,
     startDateInput,
     setStartDateInput,
     endDateInput,
@@ -59,7 +61,7 @@ export function PurchaseHistory() {
 
       <div className="bg-white dark:bg-surface p-2.5 rounded-md border border-neutral-200 dark:border-white/[0.08] shadow-none">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex-1 min-w-[280px]">
+          <div className="flex-1 min-w-[200px] w-full sm:w-auto">
             <SharedSearchBar
               value={searchTerm}
               onChange={(val) => { setSearchTerm(val); setCurrentPage(1); }}
@@ -112,15 +114,25 @@ export function PurchaseHistory() {
               onStartDateChange={setStartDateInput}
               onEndDateChange={setEndDateInput}
               label={"RANGE"}
-              className="flex-1 min-w-[180px]"
+              className="flex-1 min-w-[160px]"
             />
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => { setShowDeletedProducts((v: boolean) => !v); setCurrentPage(1); }}
+                className="whitespace-nowrap shrink-0"
+              >
+                {showDeletedProducts ? 'Hide Deleted' : 'Show Deleted'}
+              </Button>
               <Button
                 onClick={() => setView('entry')}
                 variant="primary"
                 size="sm"
-                icon={<Plus className="h-3.5 w-3.5" />}
+                icon={<Plus className="h-3.5 w-3.5 shrink-0" />}
+                className="whitespace-nowrap shrink-0"
               >
                 {"New Stock In"}
               </Button>

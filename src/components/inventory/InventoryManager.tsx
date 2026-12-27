@@ -101,10 +101,6 @@ export function InventoryManager() {
   }, [location.state, setSearchParams]);
 
   useEffect(() => {
-    if (appPendingReturnTab === 'purchases') navigate('/inventory/history');
-  }, [appPendingReturnTab, navigate]);
-
-  useEffect(() => {
     const handleOpenProduct = (e: any) => {
       if (e.detail) setSearchParams({ detail: e.detail });
     };
@@ -164,7 +160,7 @@ export function InventoryManager() {
               } else if (appPendingReturnTab) {
                 const targetTab = appPendingReturnTab;
                 useUiStore.getState().setPendingReturnTab(null);
-                window.dispatchEvent(new CustomEvent('navigate', { detail: targetTab }));
+                navigate(targetTab === 'purchases' ? '/inventory/history' : '/' + targetTab);
               }
             }}
             onEdit={() => {}}

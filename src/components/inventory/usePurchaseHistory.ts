@@ -28,6 +28,7 @@ export function usePurchaseHistory() {
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [userFilter, setUserFilter] = useState('All');
   const [dateRange, setDateRange] = useState('last30');
+  const [showDeletedProducts, setShowDeletedProducts] = useState(false);
   const [startDateInput, setStartDateInput] = useState('');
   const [endDateInput, setEndDateInput] = useState('');
   const [view, setView] = useState<'list' | 'entry'>('list');
@@ -201,9 +202,9 @@ export function usePurchaseHistory() {
   const filteredRecords = useMemo(() =>
     filterPurchaseRecords(
       appPurchaseRecords, appProducts, debouncedSearch,
-      supplierFilter, categoryFilter, userFilter, dateBoundaries
+      supplierFilter, categoryFilter, userFilter, dateBoundaries, showDeletedProducts
     ),
-    [appPurchaseRecords, appProducts, debouncedSearch, supplierFilter, categoryFilter, userFilter, dateBoundaries]);
+    [appPurchaseRecords, appProducts, debouncedSearch, supplierFilter, categoryFilter, userFilter, dateBoundaries, showDeletedProducts]);
 
   const totalPages = Math.ceil(filteredRecords.length / itemsPerPage);
   const paginatedRecords = useMemo(() => {
@@ -267,6 +268,8 @@ export function usePurchaseHistory() {
     usersList,
     dateRange,
     setDateRange,
+    showDeletedProducts,
+    setShowDeletedProducts,
     startDateInput,
     setStartDateInput,
     endDateInput,

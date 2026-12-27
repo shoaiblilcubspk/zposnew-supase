@@ -13,11 +13,12 @@ interface Props {
   showRetail: boolean;
   showWholesale: boolean;
   activeCardsCount: number;
+  onOpenWallet?: (wallet: 'all' | 'cash' | 'card' | 'online' | 'credit') => void;
 }
 
 export function TransactionHeaderCards({
   totalRevenue, retailSalesTotal, wholesaleSalesTotal, totalItemsSold,
-  walletTotals, appSettings, showRetail, showWholesale, activeCardsCount
+  walletTotals, appSettings, showRetail, showWholesale, activeCardsCount, onOpenWallet
 }: Props) {
   return (
     <div className="space-y-3">
@@ -83,13 +84,24 @@ export function TransactionHeaderCards({
 
       {/* Wallets & Cash Flow Breakdown */}
       <div className="bg-white dark:bg-surface p-3 sm:p-3.5 rounded-md border border-neutral-200 dark:border-white/[0.08] shadow-none space-y-2.5">
-        <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight text-neutral-700 dark:text-neutral-300">
-          <Wallet className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
-          <span>Wallet Balances</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight text-neutral-700 dark:text-neutral-300">
+            <Wallet className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
+            <span>Wallet Balances</span>
+          </div>
+          {onOpenWallet && (
+            <button
+              type="button"
+              onClick={() => onOpenWallet('all')}
+              className="h-7 px-2.5 rounded border border-neutral-200 dark:border-white/[0.08] text-[11px] font-semibold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-white/[0.05]"
+            >
+              Timeline
+            </button>
+          )}
         </div>
 
         <div className={`grid ${(appSettings.enableCreditSales || appSettings.enable_credit_sales) ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'} gap-2 sm:gap-3`}>
-          <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+          <div role="button" tabIndex={0} onClick={() => onOpenWallet?.('cash')} className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20 cursor-pointer">
             <div className="shrink-0 flex items-center justify-center">
               <RealIcon name="cashWallet" size={28} className="sm:hidden" />
               <RealIcon name="cashWallet" size={34} className="hidden sm:inline-block" />
@@ -104,7 +116,7 @@ export function TransactionHeaderCards({
             </div>
           </div>
 
-          <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+          <div role="button" tabIndex={0} onClick={() => onOpenWallet?.('card')} className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20 cursor-pointer">
             <div className="shrink-0 flex items-center justify-center">
               <RealIcon name="cardWallet" size={28} className="sm:hidden" />
               <RealIcon name="cardWallet" size={34} className="hidden sm:inline-block" />
@@ -119,7 +131,7 @@ export function TransactionHeaderCards({
             </div>
           </div>
 
-          <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+          <div role="button" tabIndex={0} onClick={() => onOpenWallet?.('online')} className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20 cursor-pointer">
             <div className="shrink-0 flex items-center justify-center">
               <RealIcon name="bankWallet" size={28} className="sm:hidden" />
               <RealIcon name="bankWallet" size={34} className="hidden sm:inline-block" />
@@ -135,7 +147,7 @@ export function TransactionHeaderCards({
           </div>
 
           {(appSettings.enableCreditSales || appSettings.enable_credit_sales) && (
-            <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+            <div role="button" tabIndex={0} onClick={() => onOpenWallet?.('credit')} className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20 cursor-pointer">
               <div className="shrink-0 flex items-center justify-center">
                 <RealIcon name="expenses" size={28} className="sm:hidden" />
                 <RealIcon name="expenses" size={34} className="hidden sm:inline-block" />

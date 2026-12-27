@@ -1,4 +1,4 @@
-import { useCustomersStore, useExpensesStore, usePaymentsStore, useSalesStore, useSettingsStore, useUiStore, useUsersStore } from '../../stores';
+import { useCustomersStore, useExpensesStore, useInventoryStore, usePaymentsStore, useSalesStore, useSettingsStore, useUiStore, useUsersStore } from '../../stores';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft } from 'lucide-react';
@@ -16,6 +16,8 @@ import { Button, RealIcon } from '../../shared/ui';
 import { TransactionTable, computeWalletTotals, buildExportColumns, buildExportRows } from './TransactionTable';
 import { TransactionFilters } from './TransactionFilters';
 import { TransactionHeaderCards } from './TransactionHeaderCards';
+import { WalletTimelineModal } from './WalletTimelineModal';
+import type { WalletTimelineWallet } from '../../lib/walletTimeline';
 import { isDraftSale, computeDateRange } from './TransactionsManager.utils';
 import { getEffectiveTotal } from '../../lib/reportsUtils';
 import { useCloudSearch } from './TransactionsManager.cloudSearch';
@@ -30,6 +32,7 @@ export function TransactionsManager() {
   const appExpenses = useExpensesStore(s => s.expenses);
   const appPayments = usePaymentsStore(s => s.payments);
   const appCustomers = useCustomersStore(s => s.customers);
+  const appSuppliers = useInventoryStore(s => s.suppliers);
   const { loadMoreSales } = useApp();
   const { profile } = useAuth();
   // Profit/cost columns + export require view_profit (admin/manager by default, overridable per user)
@@ -109,6 +112,7 @@ export function TransactionsManager() {
 
   const [selectedTransaction, setSelectedTransaction] = useState<Sale | null>(null);
   const [reprintSale, setReprintSale] = useState<Sale | null>(null);
+  const [walletTimeline, setWalletTimeline] = useState<WalletTimelineWallet | null>(null);
 
   React.useEffect(() => {
     if (appPendingReturnSaleId) {
@@ -246,6 +250,7 @@ export function TransactionsManager() {
         showRetail={showRetail}
         showWholesale={showWholesale}
         activeCardsCount={activeCardsCount}
+        onOpenWallet={(wallet) => setWalletTimeline(wallet)}
       />
 
       <TransactionFilters
@@ -298,6 +303,21 @@ export function TransactionsManager() {
         />
       )}
       {reprintSale && <ReceiptPrint sale={reprintSale} onClose={() => setReprintSale(null)} />}
+      {walletTimeline && (
+        <WalletTimelineModal
+          initialWallet={walletTimeline}
+          onClose={() => setWalletTimeline(null)}
+          transactions={filteredTransactions}
+          expenses={appExpenses}
+          payments={appPayments}
+          startTs={startTs}
+          endTs={endTs}
+          currency={appSettings.currency}
+          users={appUsers}
+          customers={appCustomers}
+          suppliers={appSuppliers}
+        />
+      )}
     </div>
   );
 }
