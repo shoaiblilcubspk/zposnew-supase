@@ -284,4 +284,4 @@ localStorage/SQLite only (Rule 12).
   category slug/parent/sort/description/image, `product_categories`, `channel_category_map`, `channel_media_map`,
   `variant_presets`), catalog sync RPCs (`catalog_product_upsert`, `catalog_variant_upsert`,
   `catalog_category_upsert`, `catalog_preset_upsert`, `catalog_image_register`), idempotency log,
-  auto-mapping + catalog outbox triggers, and `channel_catalog_outbox_batch` (latest migration 0064).
+  auto-mapping + catalog outbox triggers, and `channel_catalog_outbox_batch` (latest migration 0065).
