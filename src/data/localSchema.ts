@@ -116,7 +116,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_variants_product ON product_variants(product_id);`,
   `CREATE TABLE IF NOT EXISTS product_categories (
     id TEXT PRIMARY KEY, product_id TEXT NOT NULL, category_id TEXT NOT NULL,
-    is_primary INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+    is_primary INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT
   );`,
   `CREATE INDEX IF NOT EXISTS idx_product_categories_product ON product_categories(product_id);`,
   `CREATE TABLE IF NOT EXISTS variant_presets (
@@ -489,6 +489,8 @@ export const LOCAL_SCHEMA_MIGRATIONS: string[] = [
   `ALTER TABLE discounts ADD COLUMN stackable INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE discounts ADD COLUMN channels TEXT NOT NULL DEFAULT 'pos,online'`,
   `ALTER TABLE discounts ADD COLUMN deleted_at TEXT`,
+  `ALTER TABLE product_categories ADD COLUMN updated_at TEXT`,
+  `UPDATE product_categories SET updated_at = created_at WHERE updated_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS customer_addresses (
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, customer_id TEXT NOT NULL,
     label TEXT, full_name TEXT, phone TEXT, email TEXT, address_line1 TEXT, address_line2 TEXT,
