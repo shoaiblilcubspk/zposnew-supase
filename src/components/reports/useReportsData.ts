@@ -123,6 +123,7 @@ export function useReportsData(subTab: string | undefined) {
     paymentMethods,
     appSettings,
     appUsers,
+    appCustomers,
     appCurrentUser,
     handleRepairData,
     repairing,

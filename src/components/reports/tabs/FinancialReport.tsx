@@ -22,11 +22,12 @@ interface FinancialReportProps {
   netProfit: number;
   walletStats: WalletStat[];
   currency: string;
+  onOpenWalletTimeline?: (wallet: 'all' | 'cash' | 'card' | 'online' | 'credit') => void;
 }
 
 export function FinancialReport({
   totalRevenue, totalTransactions, totalCostOfGoods, grossProfit,
-  totalExpenseAmount, filteredExpensesCount, netProfit, walletStats, currency
+  totalExpenseAmount, filteredExpensesCount, netProfit, walletStats, currency, onOpenWalletTimeline
 }: FinancialReportProps) {
   const exportColumns = [
     { key: 'metric', label: "Metric" },
@@ -141,9 +142,20 @@ export function FinancialReport({
 
       {/* Wallet-wise Financial Breakdown */}
       <div className="space-y-2.5">
-        <h3 className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-          Wallet-wise Summary (Net Cash Movement)
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            Wallet-wise Summary (Net Cash Movement)
+          </h3>
+          {onOpenWalletTimeline && (
+            <button
+              type="button"
+              onClick={() => onOpenWalletTimeline('all')}
+              className="h-7 px-2.5 rounded border border-neutral-200 dark:border-white/[0.08] text-[11px] font-semibold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-white/[0.05]"
+            >
+              Timeline
+            </button>
+          )}
+        </div>
         <div className={`grid grid-cols-1 md:grid-cols-3 ${walletStats.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-3`}>
           {[
             { method: 'cash', label: "Cash", icon: <Banknote className="h-4 w-4 text-neutral-400 dark:text-neutral-500" />, stats: walletStats.find(w => w.method === 'cash') },
@@ -151,7 +163,7 @@ export function FinancialReport({
             { method: 'online', label: "Online", icon: <Building2 className="h-4 w-4 text-neutral-400 dark:text-neutral-500" />, stats: walletStats.find(w => w.method === 'online') },
             ...(walletStats.some(w => w.method === 'credit') ? [{ method: 'credit', label: "Credit", icon: <Wallet className="h-4 w-4 text-neutral-400 dark:text-neutral-500" />, stats: walletStats.find(w => w.method === 'credit') }] : [])
           ].map((w, i) => (
-            <div key={i} className="bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] rounded-md p-3.5 shadow-none transition-colors duration-100">
+            <div key={i} role="button" tabIndex={0} onClick={() => onOpenWalletTimeline?.(w.method as any)} className="bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] rounded-md p-3.5 shadow-none transition-colors duration-100 cursor-pointer">
               <div className="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-white/[0.06]">
                 <div className="flex items-center gap-2">
                   {w.icon}

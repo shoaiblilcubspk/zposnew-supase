@@ -108,7 +108,7 @@ export function Modal({
           "relative flex flex-col w-full sm:w-[92vw] bg-white dark:bg-[#121215] border border-neutral-200 dark:border-white/10",
           "rounded-lg shadow-2xl overflow-hidden",
           maxWidthClasses[maxWidth],
-          "max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[92dvh]",
+          "h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:h-[min(82dvh,720px)] min-h-0",
           "transition-[transform,opacity] duration-[280ms]",
           entered ? 'opacity-100' : 'opacity-0',
           className

@@ -3,6 +3,7 @@ import { Expense } from '../../types';
 import { useExpensesStore } from '../../stores';
 import { sonner } from '../../lib/sonner';
 import { can } from '../../lib/permissions';
+import { getCurrentActor } from '../../lib/auth/actor';
 
 interface UseExpenseManagerActionsOpts {
   editingExpense: Expense | null;
@@ -26,7 +27,7 @@ export function useExpenseManagerActions(opts: UseExpenseManagerActionsOpts) {
     const { supplierId, ...expenseCore } = expenseData;
     const fullExpenseData = {
       ...expenseCore,
-      addedBy: appCurrentUser?.name || appCurrentUser?.username || 'System',
+      addedBy: appCurrentUser?.name || appCurrentUser?.username || getCurrentActor().name,
       actorId: appCurrentUser?.id || null,
     } as any;
 

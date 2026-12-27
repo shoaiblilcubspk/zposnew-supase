@@ -87,7 +87,7 @@ export function useProductDetailHistory({
         ? (h.createdAt instanceof Date ? h.createdAt : new Date(typeof h.createdAt === 'number' ? h.createdAt : Number(h.createdAt)))
         : (h.timestamp ? (h.timestamp instanceof Date ? h.timestamp : new Date(Number(h.timestamp))) : new Date());
 
-      const userDisplay = h.userId || h.cashierName || h.actorId || getCurrentActor().name;
+      const userDisplay = h.userId || h.user || h.cashierName || h.cashier_name || h.user_id || getCurrentActor().name;
 
       history.push({
         id: h.id,
@@ -99,7 +99,7 @@ export function useProductDetailHistory({
         fullReference: h.referenceId,
         entity: userDisplay,
         user: userDisplay,
-        notes: h.notes || h.note,
+        notes: String(h.notes || h.note || '').replace(/\(Deleted by user\)/ig, `(Deleted by ${userDisplay})`) || undefined,
         icon,
         color,
         bg,

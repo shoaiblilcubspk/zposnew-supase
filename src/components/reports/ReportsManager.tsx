@@ -14,6 +14,8 @@ import { SalesmenReport } from './tabs/SalesmenReport';
 import { ReportHeader } from './shared/ReportHeader';
 
 import { useReportsData } from './useReportsData';
+import { WalletTimelineModal } from '../transactions/WalletTimelineModal';
+import type { WalletTimelineWallet } from '../../lib/walletTimeline';
 import { useParams } from 'react-router-dom';
 
 export function ReportsManager() {
@@ -30,15 +32,16 @@ export function ReportsManager() {
     selectedSupplier, setSelectedSupplier, selectedCategory, setSelectedCategory,
     selectedCashier, setSelectedCashier, selectedSalesman, setSelectedSalesman,
     selectedSaleType, setSelectedSaleType, selectedPayment, setSelectedPayment,
-    reportType, validStartDate, validEndDate, isDataLoading, filteredSales, filteredExpenses,
+    reportType, validStartDate, validEndDate, isDataLoading, filteredSales, filteredExpenses, filteredPayments,
     salesData, categoryData, saleTypeData, topProducts, featureAnalytics, totalRevenue,
     totalTransactions, averageTransaction, totalCostOfGoods, grossProfit, totalExpenseAmount,
     netProfit, walletStats, customerData, salesmanData, expensesTrendData, expenseCategoryData,
     suppliers, categories, cashiers, salesmenList, paymentMethods, appSettings, appUsers,
-    appCurrentUser
+    appCurrentUser, appCustomers
   } = data;
 
   const [isRendered, setIsRendered] = useState(false);
+  const [walletTimeline, setWalletTimeline] = useState<WalletTimelineWallet | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => setIsRendered(true), 150);
     return () => clearTimeout(timer);
@@ -278,6 +281,7 @@ export function ReportsManager() {
             netProfit={netProfit}
             walletStats={walletStats}
             currency={appSettings.currency}
+            onOpenWalletTimeline={(wallet) => setWalletTimeline(wallet)}
           />
         </div>
       )}
@@ -318,6 +322,21 @@ export function ReportsManager() {
             country={appSettings.country}
           />
         </div>
+      )}
+      {walletTimeline && (
+        <WalletTimelineModal
+          initialWallet={walletTimeline}
+          onClose={() => setWalletTimeline(null)}
+          transactions={filteredSales}
+          expenses={filteredExpenses}
+          payments={filteredPayments}
+          startTs={validStartDate ? new Date(validStartDate).getTime() : null}
+          endTs={validEndDate ? new Date(validEndDate).getTime() : null}
+          currency={appSettings.currency}
+          users={appUsers}
+          customers={appCustomers}
+          suppliers={suppliers}
+        />
       )}
     </div>
   );

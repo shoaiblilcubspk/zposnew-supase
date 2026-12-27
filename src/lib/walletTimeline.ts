@@ -8,6 +8,7 @@
 import { getAmountByMethod } from './services/utils';
 import { getEffectiveTotal } from './reportsUtils';
 import { normaliseWalletMethod, type WalletMethodKey } from './walletTotals';
+import { getCurrentActor } from './auth/actor';
 
 export type WalletTimelineWallet = WalletMethodKey | 'credit' | 'all';
 
@@ -92,7 +93,7 @@ export function buildWalletTimeline(params: {
     if (!inRange(timestamp, startTs, endTs)) return;
     const reference = String(t.invoiceNumber || t.receiptNumber || t.id);
     const party = t.customerName ? ` — ${t.customerName}` : '';
-    const user = t.cashier || userName(t.cashierId) || t.salesmanName || 'System';
+    const user = t.cashier || t.cashierName || userName(t.cashierId) || t.salesmanName || getCurrentActor().name;
     const kind = total < 0 ? 'Return' : (t.status === 'partially_refunded' ? 'Sale (net refund)' : 'Sale');
     const reason = t.status === 'partially_refunded'
       ? `Partially refunded${t.refundedAmount ? ` (Rs ${round2(Number(t.refundedAmount) || 0)} refunded)` : ''}`
@@ -141,7 +142,7 @@ export function buildWalletTimeline(params: {
     const desc = e.description || e.title || 'Expense';
     const category = e.category ? `${e.category}` : '';
     const notes = e.notes ? String(e.notes) : '';
-    const actor = e.addedBy || userName(e.actorId || e.actor_id) || 'Operator';
+    const actor = e.addedBy || userName(e.actorId || e.actor_id) || getCurrentActor().name;
     push({
       id: `expense:${e.id}`,
       timestamp,
@@ -176,7 +177,7 @@ export function buildWalletTimeline(params: {
     const customerName = lookupName(lookup?.customers, customerId);
     const party = isSupplier ? (supplierName || supplierId) : (customerName || customerId);
     const kind = isSupplier ? 'Supplier Payment' : isCustomerRefund ? 'Customer Refund' : isCustomerPayment ? 'Customer Payment' : 'Wallet Movement';
-    const user = p.user || p.user_id || userName(p.actorId || p.actor_id) || 'System';
+    const user = p.user || p.user_id || userName(p.actorId || p.actor_id) || getCurrentActor().name;
     push({
       id: `payment:${p.id}`,
       timestamp,

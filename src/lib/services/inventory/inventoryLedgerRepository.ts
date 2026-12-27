@@ -16,6 +16,7 @@
 
 import { localQuery, insertRow, type AtomicInsert } from '../../../data';
 import type { ISqliteTransaction } from '../../db/types';
+import { getCurrentActor } from '../../auth/actor';
 
 export interface InventoryTxRecord {
   id: string;
@@ -35,6 +36,7 @@ export interface InventoryTxRecord {
 
 /** Build the append-only inventory_ledger row for a tx record (no write). */
 export function buildInventoryLedgerRow(txRecord: InventoryTxRecord): Record<string, any> {
+  const actor = txRecord.userId ? null : getCurrentActor();
   return {
     product_id: txRecord.productId,
     variant_id: txRecord.variantId || null,
@@ -43,8 +45,8 @@ export function buildInventoryLedgerRow(txRecord: InventoryTxRecord): Record<str
     reference_type: txRecord.referenceType,
     reference_id: txRecord.referenceId || null,
     device_id: txRecord.deviceId || null,
-    user_id: txRecord.userId || null,
-    actor_id: txRecord.actorId || null,
+    user_id: txRecord.userId || actor?.name || null,
+    actor_id: txRecord.actorId || actor?.id || null,
     notes: txRecord.notes || null,
     created_at: txRecord.createdAt ? new Date(txRecord.createdAt).toISOString() : new Date().toISOString(),
   };

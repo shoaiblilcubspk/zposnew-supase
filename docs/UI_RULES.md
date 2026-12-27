@@ -555,6 +555,7 @@ To prevent visual regressions and ensure 100% uniformity across all screens:
   - `text-[12px] font-medium text-neutral-600 dark:text-neutral-300 tabular-nums` (Clean sans font, not typewriter mono).
 
 ### 31.4 Modal & Popup Dialog Typography & Alignment
+- **Fixed Modal Size (MANDATORY):** Every modal uses a fixed height (`h-[calc(100dvh-...)] sm:h-[min(82dvh,720px)]`) and fixed width per `maxWidth`; it must NEVER grow/shrink between pages, next/prev, filters, or data changes. Header/footer stay fixed and only the modal body scrolls internally (`flex-1 min-h-0 overflow-y-auto`).
 - **Modal Titles:** Always clean English Title Case (`"New Product"`, `"Edit Customer"`, `"Expense Details"`). Raw snake_case strings (`"register_new_product"`) are strictly banned.
 - **Modal Close Button:** Prominent, high-contrast, comfortable clickable hit target:
   ```tsx

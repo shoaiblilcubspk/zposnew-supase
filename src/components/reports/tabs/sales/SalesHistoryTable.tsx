@@ -5,6 +5,7 @@ import { formatCurrency, getCurrencySymbol } from '../../../../lib/currencies';
 import { formatAppDateTime } from '../../../../lib/dateUtils';
 import { Pagination, usePagination } from '../../../../shared/ui';
 import { ExportButton } from '../../../../shared/export';
+import { getCurrentActor } from '../../../../lib/auth/actor';
 
 interface Props {
   filteredSales: Sale[];
@@ -46,7 +47,7 @@ export function SalesHistoryTable({ filteredSales, currency, country }: Props) {
     dateTime: formatAppDateTime(sale.timestamp, country),
     customer: sale.customerName || "Walk-in Customer",
     paymentMethod: sale.paymentMethod,
-    cashier: sale.cashier || 'System',
+    cashier: sale.cashier || getCurrentActor().name,
     salesman: sale.salesmanName || '',
     revenue: netTotal(sale),
     status: statusLabel(sale),

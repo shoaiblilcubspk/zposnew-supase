@@ -14,5 +14,5 @@ export async function deleteSale(
   _overrideToken?: any
 ): Promise<Product[]> {
   const actor = getCurrentActor(currentCashierName);
-  return await voidSale(id, 'Deleted by user', actor.name);
+  return await voidSale(id, `Deleted by ${actor.name}`, actor.name);
 }

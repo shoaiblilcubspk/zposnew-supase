@@ -9,6 +9,7 @@
 
 import { localQuery, localQueryOne, insertRow, updateRow } from '../../../data';
 import { Expense } from '../../../types';
+import { getCurrentActor } from '../../auth/actor';
 
 export function mapSqliteExpense(row: any): Expense {
   return {
@@ -20,7 +21,7 @@ export function mapSqliteExpense(row: any): Expense {
     paymentMethod: (row.payment_mode || 'cash') as Expense['paymentMethod'],
     notes: row.notes || '',
     storeType: (row.store_type || undefined) as Expense['storeType'],
-    addedBy: row.user_id || 'Operator',
+    addedBy: row.user_id || getCurrentActor().name,
     actorId: row.actor_id || undefined,
     createdAt: row.created_at ? new Date(row.created_at) : new Date(),
     updatedAt: row.updated_at ? new Date(row.updated_at) : undefined,

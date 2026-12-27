@@ -1,6 +1,7 @@
 import { History, PackageSearch } from 'lucide-react';
 import { EmptyState, Pagination } from '../../../shared/ui';
 import { formatAppTime } from '../../../lib/dateUtils';
+import { getCurrentActor } from '../../../lib/auth/actor';
 import type { ProductDetailController } from './useProductDetail';
 
 export function ProductHistory({ d }: { d: ProductDetailController }) {
@@ -69,7 +70,7 @@ export function ProductHistory({ d }: { d: ProductDetailController }) {
                     <p className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400">{h.label}</p>
                   </td>
                   <td className="px-4 py-3 text-center">
-                    <span className="text-[12px] font-mono font-medium text-neutral-800 dark:text-neutral-200">{h.user?.split('@')[0] || 'System'}</span>
+                    <span className="text-[12px] font-mono font-medium text-neutral-800 dark:text-neutral-200">{h.user?.split('@')[0] || getCurrentActor().name}</span>
                     {h.notes && (
                       <p className="text-[11px] text-neutral-500 dark:text-neutral-400 italic mt-0.5 leading-snug whitespace-normal break-words max-w-[280px] mx-auto">
                         {h.notes}
@@ -113,7 +114,7 @@ export function ProductHistory({ d }: { d: ProductDetailController }) {
                 </div>
                 <div className="text-right flex flex-col">
                   <p className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wider mb-0.5">{"Source / User"}</p>
-                  <p className="text-[13px] font-mono font-medium text-emerald-600 dark:text-emerald-400">{h.user?.split('@')[0] || 'System'}</p>
+                  <p className="text-[13px] font-mono font-medium text-emerald-600 dark:text-emerald-400">{h.user?.split('@')[0] || getCurrentActor().name}</p>
                 </div>
               </div>
               {h.notes && (
