@@ -168,7 +168,7 @@ export function CustomerManager() {
     if (dateFilter === 'all') {
       return displayCustomers.reduce((sum, c) => {
         const byId = customerTotalsMap.get(c.id);
-        const val = byId ?? customerTotalsMap.get((c.name || '').toLowerCase()) ?? Number(c.totalPurchases) || 0;
+        const val = byId ?? customerTotalsMap.get((c.name || '').toLowerCase()) ?? (Number(c.totalPurchases) || 0);
         return sum + val;
       }, 0);
     }
