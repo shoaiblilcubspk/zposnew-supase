@@ -116,6 +116,15 @@ export interface Sale {
   deliveryLocationLng?: number;
   customerNotes?: string;
   deviceId?: string;
+  channel?: 'pos' | 'online' | string;
+  orderType?: 'counter' | 'takeaway' | 'delivery' | 'pickup';
+  fulfillmentStatus?: string;
+  paymentStatus?: string;
+  courierName?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+  staffNotes?: string;
+  discountCode?: string;
   syncedAt?: Date;
   // Salesman tracking
   salesmanId?: string;

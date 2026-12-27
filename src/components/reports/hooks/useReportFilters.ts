@@ -15,6 +15,7 @@ export function useReportFilters(appSettings: any, appSales: any, appExpenses: a
   const [selectedSalesman, setSelectedSalesman] = useSessionState('reports:selectedSalesman', 'All');
   const [selectedSaleType, setSelectedSaleType] = useSessionState<'all' | 'retail' | 'wholesale'>('reports:selectedSaleType', 'all');
   const [selectedPayment, setSelectedPayment] = useSessionState('reports:selectedPayment', 'All');
+  const [selectedChannel, setSelectedChannel] = useSessionState<'all' | 'pos' | 'online'>('reports:selectedChannel', 'all');
 
   const { validStartDate, validEndDate } = useMemo(() => {
     const timezone = getTimezone(appSettings?.country ?? 'US');
@@ -163,6 +164,7 @@ export function useReportFilters(appSettings: any, appSales: any, appExpenses: a
       if (selectedCashier !== 'All') { if (sale.cashier !== selectedCashier) return false; }
       if (selectedSalesman !== 'All') { if (sale.salesmanName !== selectedSalesman) return false; }
       if (selectedSaleType !== 'all') { if ((sale.saleType || 'retail') !== selectedSaleType) return false; }
+      if (selectedChannel !== 'all' && ((sale.channel || 'pos') !== selectedChannel)) return false;
       if (selectedPayment !== 'All') {
         const pay = selectedPayment.toLowerCase();
         const methods: string[] = [String(sale.paymentMethod || '').toLowerCase()];
@@ -173,7 +175,7 @@ export function useReportFilters(appSettings: any, appSales: any, appExpenses: a
       }
       return true;
     });
-  }, [reportSales, reportRefunds, selectedSupplier, selectedCategory, selectedCashier, selectedSalesman, selectedSaleType, selectedPayment, appProducts]);
+  }, [reportSales, reportRefunds, selectedSupplier, selectedCategory, selectedCashier, selectedSalesman, selectedSaleType, selectedPayment, selectedChannel, appProducts]);
 
   const filteredExpenses = useMemo(() => {
     return reportExpenses.filter(expense => {
@@ -200,6 +202,7 @@ export function useReportFilters(appSettings: any, appSales: any, appExpenses: a
     selectedSalesman, setSelectedSalesman,
     selectedSaleType, setSelectedSaleType,
     selectedPayment, setSelectedPayment,
+    selectedChannel, setSelectedChannel,
     validStartDate, validEndDate,
     isDataLoading,
     reportSales, reportExpenses,

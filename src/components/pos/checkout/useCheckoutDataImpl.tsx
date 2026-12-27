@@ -31,6 +31,12 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
   const [saleNotes, setSaleNotes] = useState('');
   const [saleType, setSaleType] = useState<'retail' | 'wholesale'>('retail');
+  const [orderType, setOrderType] = useState<'counter' | 'takeaway' | 'delivery' | 'pickup'>('counter');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [customerNotes, setCustomerNotes] = useState('');
+  const [courierName, setCourierName] = useState('');
+  const [trackingNumber, setTrackingNumber] = useState('');
+  const [staffNotes, setStaffNotes] = useState('');
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [salesmanId, setSalesmanId] = useState<string>(() => useCartStore.getState().salesmanId || '');
 
@@ -121,6 +127,12 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
       if (editingSale) {
         setSaleNotes(appNotes || editingSale.notes || '');
         setSaleType(editingSale.saleType as any);
+        setOrderType((editingSale.orderType as 'counter' | 'takeaway' | 'delivery' | 'pickup') || (editingSale.deliveryAddress ? 'delivery' : 'counter'));
+        setDeliveryAddress(editingSale.deliveryAddress || '');
+        setCustomerNotes(editingSale.customerNotes || '');
+        setCourierName(editingSale.courierName || '');
+        setTrackingNumber(editingSale.trackingNumber || '');
+        setStaffNotes(editingSale.staffNotes || '');
         if (editingSale.extraCharges && editingSale.extraCharges.length > 0) {
           setExtraCharges(editingSale.extraCharges.map(c => ({ name: c.name, amount: String(c.amount) })));
         } else if (editingSale.deliveryFee && editingSale.deliveryFee > 0) {
@@ -211,6 +223,12 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
     onComplete,
     setShowReceipt,
     setCompletedSale,
+    orderType,
+    deliveryAddress,
+    customerNotes,
+    courierName,
+    trackingNumber,
+    staffNotes,
   });
 
   const [isPinVerifyOpen, setIsPinVerifyOpen] = useState(false);
@@ -301,5 +319,7 @@ export function useCheckoutData(onClose: () => void, onComplete: (sale: Sale) =>
     initiatePayment, isPinVerifyOpen, setIsPinVerifyOpen,
     profile: activeUser || profile, canProcessPayment, isProcessing,
     appSelectedCustomer, appCustomers, handleSelectCustomer, isCreditAllowed,
+    orderType, setOrderType, deliveryAddress, setDeliveryAddress, customerNotes, setCustomerNotes,
+    courierName, setCourierName, trackingNumber, setTrackingNumber, staffNotes, setStaffNotes,
   };
 }

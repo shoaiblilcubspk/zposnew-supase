@@ -2502,3 +2502,2256 @@ alter table public.price_history        add column if not exists actor_id       
 alter table public.variant_stock_history add column if not exists cashier_id    text;
 
 create index if not exists idx_sales_deleted_at on public.sales(deleted_at);
+
+
+-- ####### SOURCE: supabase/migrations/0034_sync_reset_epoch.sql #######
+-- Cloud reset epoch: bumped whenever the cloud DB is wiped out-of-band (TRUNCATE/storage
+-- clear). Pull-capable devices compare this epoch with their local one and wipe their local
+-- mirror + sync queue on mismatch, so stale cached rows never survive a cloud wipe.
+create table if not exists public.sync_meta (
+  id integer primary key check (id = 1),
+  reset_epoch bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.sync_meta (id, reset_epoch)
+values (1, 0)
+on conflict (id) do nothing;
+
+alter table public.sync_meta enable row level security;
+drop policy if exists sync_meta_read on public.sync_meta;
+create policy sync_meta_read on public.sync_meta
+  for select to authenticated using (true);
+
+grant select on table public.sync_meta to authenticated;
+
+
+-- ####### SOURCE: supabase/migrations/0035_channel_sync.sql #######
+-- 0035_channel_sync.sql
+-- Additive foundation for POS <-> e-store stock sync.
+-- Safe to keep unapplied until the POS build with matching localSchema columns is deployed
+-- (pullSync pulls `select *`, so old SQLite mirrors must not receive the new columns).
+-- No destructive changes; existing rows default to channel 'pos'.
+
+alter table public.inventory_ledger
+  add column if not exists channel text not null default 'pos';
+
+alter table public.sales
+  add column if not exists channel text not null default 'pos';
+
+create index if not exists idx_inv_ledger_channel on public.inventory_ledger(channel);
+create index if not exists idx_sales_channel on public.sales(channel);
+
+-- Product/variant mapping between POS catalog and e-store catalog.
+-- Server-side only (service_role); never exposed to anon/authenticated clients.
+create table if not exists public.channel_catalog_map (
+  id               uuid primary key default gen_random_uuid(),
+  store_product_id uuid not null,
+  store_variant_id uuid,
+  pos_product_id   uuid not null,
+  pos_variant_id   uuid,
+  sku              text,
+  mapping_key      text not null unique,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+
+create unique index if not exists idx_channel_catalog_store
+  on public.channel_catalog_map(store_product_id, coalesce(store_variant_id, '00000000-0000-0000-0000-000000000000'::uuid));
+create unique index if not exists idx_channel_catalog_pos
+  on public.channel_catalog_map(pos_product_id, coalesce(pos_variant_id, '00000000-0000-0000-0000-000000000000'::uuid));
+create index if not exists idx_channel_catalog_sku on public.channel_catalog_map(sku);
+
+-- Reliable outbox for POS -> e-store stock updates (retry-safe, service-side worker).
+create table if not exists public.channel_sync_outbox (
+  id           uuid primary key default gen_random_uuid(),
+  event_type   text not null,
+  reference_id uuid,
+  payload      jsonb not null default '{}'::jsonb,
+  status       text not null default 'pending',
+  attempts     integer not null default 0,
+  last_error   text,
+  created_at   timestamptz not null default now(),
+  processed_at timestamptz
+);
+
+create index if not exists idx_channel_sync_outbox_status
+  on public.channel_sync_outbox(status, created_at);
+
+alter table public.channel_catalog_map enable row level security;
+alter table public.channel_sync_outbox enable row level security;
+
+revoke all on table public.channel_catalog_map from public, anon, authenticated;
+revoke all on table public.channel_sync_outbox from public, anon, authenticated;
+grant all on table public.channel_catalog_map to service_role;
+grant all on table public.channel_sync_outbox to service_role;
+
+-- Atomic online-order stock event from the e-store server (service_role only).
+-- action: 'deduct' (order placed) | 'restore' (cancel/refund/delete/edit old lines)
+create or replace function public.online_order_stock_event(
+  p_order_id     uuid,
+  p_action       text,
+  p_items        jsonb,
+  p_operation_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_action text := lower(coalesce(p_action, ''));
+  v_item   jsonb;
+  v_idx    int := 0;
+  v_qty    numeric;
+  v_pos_pid uuid;
+  v_pos_vid uuid;
+  v_op_id  uuid;
+  v_rows   int := 0;
+begin
+  if v_action not in ('deduct', 'restore') then
+    raise exception 'online_order_stock_event: invalid action %', p_action using errcode = '22023';
+  end if;
+  if p_order_id is null or p_operation_id is null or jsonb_typeof(p_items) is distinct from 'array' then
+    raise exception 'online_order_stock_event: order_id, operation_id and items array required' using errcode = '22023';
+  end if;
+
+  for v_item in select value from jsonb_array_elements(p_items) loop
+    v_idx := v_idx + 1;
+    v_qty := coalesce((v_item->>'quantity')::numeric, 0);
+    if v_qty <= 0 then
+      raise exception 'online_order_stock_event: item % requires positive quantity', v_idx using errcode = '22023';
+    end if;
+
+    select m.pos_product_id, m.pos_variant_id
+      into v_pos_pid, v_pos_vid
+      from public.channel_catalog_map m
+     where m.store_product_id = (v_item->>'store_product_id')::uuid
+       and (m.store_variant_id is not distinct from nullif(v_item->>'store_variant_id', '')::uuid
+            or m.store_variant_id is null)
+     order by (m.store_variant_id is not null) desc
+     limit 1;
+
+    if v_pos_pid is null then
+      raise exception 'online_order_stock_event: no POS catalog mapping for store product % variant %',
+        v_item->>'store_product_id', coalesce(v_item->>'store_variant_id', 'null') using errcode = 'P0001';
+    end if;
+
+    v_op_id := md5(
+      p_operation_id::text || ':' || v_action || ':' || v_idx::text || ':' ||
+      v_pos_pid::text || ':' || coalesce(v_pos_vid::text, '')
+    )::uuid;
+
+    insert into public.inventory_ledger (
+      id, operation_id, product_id, variant_id, type, quantity,
+      reference_type, reference_id, device_id, user_id, notes, channel, created_at
+    ) values (
+      gen_random_uuid(), v_op_id, v_pos_pid, v_pos_vid,
+      case when v_action = 'deduct' then 'OUT' else 'IN' end,
+      case when v_action = 'deduct' then -v_qty else v_qty end,
+      case when v_action = 'deduct' then 'online_order' else 'online_cancel' end,
+      p_order_id, 'estore', 'estore',
+      'store-sync ' || v_action,
+      'online', now()
+    )
+    on conflict (operation_id) do nothing;
+
+    if found then
+      v_rows := v_rows + 1;
+    end if;
+
+    update public.products p
+       set stock = coalesce((
+             select sum(l.quantity) from public.inventory_ledger l
+              where l.product_id = p.id
+           ), 0)
+     where p.id = v_pos_pid;
+
+    if v_pos_vid is not null then
+      update public.product_variants pv
+         set stock = coalesce((
+               select sum(l.quantity) from public.inventory_ledger l
+                where l.product_id = v_pos_pid and l.variant_id = v_pos_vid
+             ), 0)
+       where pv.id = v_pos_vid;
+    end if;
+  end loop;
+
+  return jsonb_build_object('ok', true, 'action', v_action, 'rows', v_rows);
+end;
+$$;
+
+revoke all on function public.online_order_stock_event(uuid, text, jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.online_order_stock_event(uuid, text, jsonb, uuid) to service_role;
+
+-- Settings-based pairing config (single row, service_role only; UI accesses via RPCs).
+create table if not exists public.channel_sync_config (
+  id              integer primary key check (id = 1),
+  estore_url      text,
+  estore_secret   text,
+  pos_sync_secret text,
+  enabled         boolean not null default false,
+  updated_at      timestamptz not null default now()
+);
+
+insert into public.channel_sync_config (id, enabled)
+values (1, false)
+on conflict (id) do nothing;
+
+alter table public.channel_sync_config enable row level security;
+revoke all on table public.channel_sync_config from public, anon, authenticated;
+grant all on table public.channel_sync_config to service_role;
+
+create or replace function public.get_channel_sync_config()
+returns jsonb
+language sql
+security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object(
+    'estore_url', estore_url,
+    'estore_secret', estore_secret,
+    'pos_sync_secret', pos_sync_secret,
+    'enabled', enabled,
+    'updated_at', updated_at
+  )
+  from public.channel_sync_config
+  where id = 1;
+$$;
+
+create or replace function public.set_channel_sync_config(
+  p_estore_url      text,
+  p_estore_secret   text,
+  p_pos_sync_secret text,
+  p_enabled         boolean
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  insert into public.channel_sync_config (id, estore_url, estore_secret, pos_sync_secret, enabled, updated_at)
+  values (1, nullif(p_estore_url, ''), nullif(p_estore_secret, ''), nullif(p_pos_sync_secret, ''), coalesce(p_enabled, false), now())
+  on conflict (id) do update set
+    estore_url = excluded.estore_url,
+    estore_secret = excluded.estore_secret,
+    pos_sync_secret = excluded.pos_sync_secret,
+    enabled = excluded.enabled,
+    updated_at = now();
+  return public.get_channel_sync_config();
+end;
+$$;
+
+revoke all on function public.get_channel_sync_config() from public, anon;
+revoke all on function public.set_channel_sync_config(text, text, text, boolean) from public, anon;
+grant execute on function public.get_channel_sync_config() to authenticated;
+grant execute on function public.set_channel_sync_config(text, text, text, boolean) to authenticated;
+
+-- Enqueue POS inventory changes for e-store when a mapping exists.
+create or replace function public.channel_sync_outbox_enqueue()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_store_pid uuid;
+  v_store_vid uuid;
+begin
+  if NEW.channel = 'pos' then
+    select m.store_product_id, m.store_variant_id
+      into v_store_pid, v_store_vid
+      from public.channel_catalog_map m
+     where m.pos_product_id::text = NEW.product_id::text
+       and (m.pos_variant_id::text = NEW.variant_id::text or m.pos_variant_id is null)
+     order by (m.pos_variant_id is not null) desc
+     limit 1;
+    if v_store_pid is not null then
+      insert into public.channel_sync_outbox (event_type, reference_id, payload)
+      values (
+        'stock_delta',
+        NEW.reference_id,
+        jsonb_build_object(
+          'store_product_id', v_store_pid,
+          'store_variant_id', v_store_vid,
+          'pos_product_id', NEW.product_id,
+          'pos_variant_id', NEW.variant_id,
+          'delta', NEW.quantity,
+          'ledger_id', NEW.id
+        )
+      );
+    end if;
+  end if;
+  return NEW;
+end;
+$$;
+
+drop trigger if exists trg_channel_sync_outbox on public.inventory_ledger;
+create trigger trg_channel_sync_outbox
+  after insert on public.inventory_ledger
+  for each row execute function public.channel_sync_outbox_enqueue();
+
+-- Batch of pending outbox updates with current absolute stock (for store-sync-push worker).
+create or replace function public.channel_outbox_batch(p_limit integer default 50)
+returns jsonb
+language sql
+security definer
+set search_path = public, pg_temp
+as $$
+  with pending as (
+    select id, payload
+      from public.channel_sync_outbox
+     where status = 'pending'
+     order by created_at
+     limit greatest(1, least(coalesce(p_limit, 50), 200))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'outbox_id', p.id,
+    'store_product_id', p.payload->>'store_product_id',
+    'store_variant_id', nullif(p.payload->>'store_variant_id', ''),
+    'stock', coalesce((
+      select sum(l.quantity)
+        from public.inventory_ledger l
+       where l.product_id::text = p.payload->>'pos_product_id'
+         and (nullif(p.payload->>'pos_variant_id', '') is null
+              or l.variant_id::text = p.payload->>'pos_variant_id')
+    ), 0)
+  )), '[]'::jsonb)
+  from pending p;
+$$;
+
+revoke all on function public.channel_sync_outbox_enqueue() from public, anon, authenticated;
+revoke all on function public.channel_outbox_batch(integer) from public, anon, authenticated;
+grant execute on function public.channel_outbox_batch(integer) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0036_variant_stock_sync.sql #######
+-- 0036_variant_stock_sync.sql
+-- Make online_order_stock_event variant-accurate:
+--  * variant ledger sums use text-safe casts (inventory_ledger.variant_id is text in live DB)
+--  * product_variants.stock and products.variant_data_json[].stock caches recomputed from ledger
+create or replace function public.online_order_stock_event(
+  p_order_id     uuid,
+  p_action       text,
+  p_items        jsonb,
+  p_operation_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_action text := lower(coalesce(p_action, ''));
+  v_item   jsonb;
+  v_idx    int := 0;
+  v_qty    numeric;
+  v_pos_pid uuid;
+  v_pos_vid uuid;
+  v_op_id  uuid;
+  v_rows   int := 0;
+  v_prod_stock numeric;
+  v_var_stock numeric;
+begin
+  if v_action not in ('deduct', 'restore') then
+    raise exception 'online_order_stock_event: invalid action %', p_action using errcode = '22023';
+  end if;
+  if p_order_id is null or p_operation_id is null or jsonb_typeof(p_items) is distinct from 'array' then
+    raise exception 'online_order_stock_event: order_id, operation_id and items array required' using errcode = '22023';
+  end if;
+
+  for v_item in select value from jsonb_array_elements(p_items) loop
+    v_idx := v_idx + 1;
+    v_qty := coalesce((v_item->>'quantity')::numeric, 0);
+    if v_qty <= 0 then
+      raise exception 'online_order_stock_event: item % requires positive quantity', v_idx using errcode = '22023';
+    end if;
+
+    select m.pos_product_id, m.pos_variant_id
+      into v_pos_pid, v_pos_vid
+      from public.channel_catalog_map m
+     where m.store_product_id = (v_item->>'store_product_id')::uuid
+       and (m.store_variant_id is not distinct from nullif(v_item->>'store_variant_id', '')::uuid
+            or m.store_variant_id is null)
+     order by (m.store_variant_id is not null) desc
+     limit 1;
+
+    if v_pos_pid is null then
+      raise exception 'online_order_stock_event: no POS catalog mapping for store product % variant %',
+        v_item->>'store_product_id', coalesce(v_item->>'store_variant_id', 'null') using errcode = 'P0001';
+    end if;
+
+    v_op_id := md5(
+      p_operation_id::text || ':' || v_action || ':' || v_idx::text || ':' ||
+      v_pos_pid::text || ':' || coalesce(v_pos_vid::text, '')
+    )::uuid;
+
+    insert into public.inventory_ledger (
+      id, operation_id, product_id, variant_id, type, quantity,
+      reference_type, reference_id, device_id, user_id, notes, channel, created_at
+    ) values (
+      gen_random_uuid(), v_op_id, v_pos_pid, v_pos_vid,
+      case when v_action = 'deduct' then 'OUT' else 'IN' end,
+      case when v_action = 'deduct' then -v_qty else v_qty end,
+      case when v_action = 'deduct' then 'online_order' else 'online_cancel' end,
+      p_order_id, 'estore', 'estore',
+      'store-sync ' || v_action,
+      'online', now()
+    )
+    on conflict (operation_id) do nothing;
+
+    if found then
+      v_rows := v_rows + 1;
+    end if;
+
+    v_prod_stock := coalesce((
+      select sum(l.quantity) from public.inventory_ledger l
+       where l.product_id::text = v_pos_pid::text
+    ), 0);
+
+    update public.products p
+       set stock = v_prod_stock,
+           updated_at = now()
+     where p.id = v_pos_pid;
+
+    if v_pos_vid is not null then
+      v_var_stock := coalesce((
+        select sum(l.quantity) from public.inventory_ledger l
+         where l.product_id::text = v_pos_pid::text
+           and l.variant_id::text = v_pos_vid::text
+      ), 0);
+
+      update public.product_variants pv
+         set stock = v_var_stock,
+             updated_at = now()
+       where pv.id = v_pos_vid;
+
+      update public.products p
+         set variant_data_json = (
+           select jsonb_agg(
+             case when e->>'id' = v_pos_vid::text
+                  then jsonb_set(e, '{stock}', to_jsonb(v_var_stock))
+                  else e end
+           )::text
+           from jsonb_array_elements(p.variant_data_json::jsonb) e
+         )
+       where p.id = v_pos_pid
+         and p.variant_data_json is not null
+         and p.variant_data_json::text not in ('', 'null');
+    end if;
+  end loop;
+
+  return jsonb_build_object('ok', true, 'action', v_action, 'rows', v_rows);
+end;
+$$;
+
+revoke all on function public.online_order_stock_event(uuid, text, jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.online_order_stock_event(uuid, text, jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0037_outbox_reference_text.sql #######
+-- 0037: outbox reference_id may carry non-UUID reference_type ids (product/invoice ids)
+alter table public.channel_sync_outbox alter column reference_id type text;
+
+
+-- ####### SOURCE: supabase/migrations/0038_store_stock_set.sql #######
+-- 0038_store_stock_set.sql
+-- Store admin stock edits/restocks -> POS central ledger (variant-aware, idempotent).
+create or replace function public.store_variant_stock_set(
+  p_store_product_id uuid,
+  p_store_variant_id uuid,
+  p_stock            numeric,
+  p_operation_id     uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_pos_pid uuid;
+  v_pos_vid uuid;
+  v_current numeric;
+  v_delta   numeric;
+  v_op_id   uuid;
+  v_prod_stock numeric;
+  v_var_stock numeric;
+begin
+  if p_store_product_id is null or p_operation_id is null or p_stock is null then
+    raise exception 'store_variant_stock_set: product, stock and operation_id required' using errcode = '22023';
+  end if;
+  if p_stock < 0 then
+    raise exception 'store_variant_stock_set: stock cannot be negative' using errcode = '22023';
+  end if;
+
+  select m.pos_product_id, m.pos_variant_id
+    into v_pos_pid, v_pos_vid
+    from public.channel_catalog_map m
+   where m.store_product_id = p_store_product_id
+     and (m.store_variant_id is not distinct from p_store_variant_id or m.store_variant_id is null)
+   order by (m.store_variant_id is not null) desc
+   limit 1;
+
+  if v_pos_pid is null then
+    raise exception 'store_variant_stock_set: no POS mapping for store product % variant %',
+      p_store_product_id, coalesce(p_store_variant_id::text, 'null') using errcode = 'P0001';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext(v_pos_pid::text || ':' || coalesce(v_pos_vid::text, '')));
+
+  v_current := coalesce((
+    select sum(l.quantity)
+      from public.inventory_ledger l
+     where l.product_id::text = v_pos_pid::text
+       and (v_pos_vid is null or l.variant_id::text = v_pos_vid::text)
+  ), 0);
+  v_delta := p_stock - v_current;
+
+  if v_delta <> 0 then
+    v_op_id := md5(p_operation_id::text || ':sets:' || v_pos_pid::text || ':' || coalesce(v_pos_vid::text, ''))::uuid;
+    insert into public.inventory_ledger (
+      id, operation_id, product_id, variant_id, type, quantity,
+      reference_type, reference_id, device_id, user_id, notes, channel, created_at
+    ) values (
+      gen_random_uuid(), v_op_id, v_pos_pid, v_pos_vid,
+      case when v_delta > 0 then 'IN' else 'OUT' end,
+      v_delta,
+      'store_adjust', p_operation_id, 'estore', 'estore-admin',
+      'store stock set', 'online', now()
+    ) on conflict (operation_id) do nothing;
+  end if;
+
+  v_prod_stock := coalesce((
+    select sum(l.quantity) from public.inventory_ledger l
+     where l.product_id::text = v_pos_pid::text
+  ), 0);
+
+  update public.products p
+     set stock = v_prod_stock,
+         updated_at = now()
+   where p.id = v_pos_pid;
+
+  if v_pos_vid is not null then
+    v_var_stock := coalesce((
+      select sum(l.quantity) from public.inventory_ledger l
+       where l.product_id::text = v_pos_pid::text
+         and l.variant_id::text = v_pos_vid::text
+    ), 0);
+    update public.product_variants pv
+       set stock = v_var_stock,
+           updated_at = now()
+     where pv.id = v_pos_vid;
+
+    update public.products p
+       set variant_data_json = (
+         select jsonb_agg(
+           case when e->>'id' = v_pos_vid::text
+                then jsonb_set(e, '{stock}', to_jsonb(v_var_stock))
+                else e end
+         )::text
+         from jsonb_array_elements(p.variant_data_json::jsonb) e
+       )
+     where p.id = v_pos_pid
+       and p.variant_data_json is not null
+       and p.variant_data_json::text not in ('', 'null');
+  end if;
+
+  return jsonb_build_object('ok', true, 'delta', v_delta, 'stock', v_prod_stock, 'variant_stock', v_var_stock);
+end;
+$$;
+
+revoke all on function public.store_variant_stock_set(uuid, uuid, numeric, uuid) from public, anon, authenticated;
+grant execute on function public.store_variant_stock_set(uuid, uuid, numeric, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0039_sync_health.sql #######
+-- 0039_sync_health.sql
+-- Read-only reconciliation/health snapshot for POS <-> e-store sync (service_role only).
+create or replace function public.channel_sync_health()
+returns jsonb
+language sql
+security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object(
+    'products_total', (select count(*) from public.products),
+    'products_mapped', (select count(distinct pos_product_id) from public.channel_catalog_map where store_variant_id is null),
+    'variants_total', (select count(*) from public.product_variants),
+    'variants_mapped', (select count(distinct pos_variant_id) from public.channel_catalog_map where store_variant_id is not null),
+    'stock_cache_mismatch', (
+      select count(*) from public.products p
+       where p.stock <> coalesce((select sum(l.quantity) from public.inventory_ledger l where l.product_id::text = p.id::text), 0)
+    ),
+    'variant_cache_mismatch', (
+      select count(*) from public.product_variants v
+       where v.stock <> coalesce((select sum(l.quantity) from public.inventory_ledger l
+                                   where l.product_id::text = v.product_id::text and l.variant_id::text = v.id::text), 0)
+    ),
+    'outbox_pending', (select count(*) from public.channel_sync_outbox where status = 'pending'),
+    'outbox_failed', (select count(*) from public.channel_sync_outbox where status = 'failed')
+  );
+$$;
+
+revoke all on function public.channel_sync_health() from public, anon, authenticated;
+grant execute on function public.channel_sync_health() to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0040_catalog_metadata.sql #######
+-- 0040_catalog_metadata.sql — Phase 1A additive schema (apply ONLY after POS build with matching localSchema is deployed)
+alter table public.products add column if not exists description text;
+alter table public.products add column if not exists short_description text;
+alter table public.products add column if not exists compare_price numeric;
+alter table public.products add column if not exists tags_json jsonb;
+alter table public.products add column if not exists store_slug text;
+alter table public.products add column if not exists sync_version integer not null default 1;
+alter table public.products add column if not exists deleted_at timestamptz;
+
+alter table public.product_variants add column if not exists color text;
+alter table public.product_variants add column if not exists size text;
+alter table public.product_variants add column if not exists material text;
+alter table public.product_variants add column if not exists custom_option text;
+alter table public.product_variants add column if not exists custom_value text;
+alter table public.product_variants add column if not exists sort_order integer not null default 0;
+alter table public.product_variants add column if not exists image_url text;
+alter table public.product_variants add column if not exists image_hash text;
+alter table public.product_variants add column if not exists inventory_threshold integer not null default 0;
+alter table public.product_variants add column if not exists deleted_at timestamptz;
+
+alter table public.categories add column if not exists slug text;
+alter table public.categories add column if not exists parent_id uuid;
+alter table public.categories add column if not exists sort_order integer not null default 0;
+alter table public.categories add column if not exists description text;
+alter table public.categories add column if not exists image_url text;
+alter table public.categories add column if not exists deleted_at timestamptz;
+
+create table if not exists public.product_categories (
+  id uuid primary key default gen_random_uuid(),
+  product_id uuid not null,
+  category_id uuid not null,
+  is_primary boolean not null default false,
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now(),
+  unique (product_id, category_id)
+);
+
+create table if not exists public.channel_category_map (
+  id uuid primary key default gen_random_uuid(),
+  store_category_id uuid not null unique,
+  pos_category_id uuid not null unique,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.channel_media_map (
+  id uuid primary key default gen_random_uuid(),
+  pos_image_hash text not null,
+  store_url text not null,
+  mime_type text,
+  file_size integer,
+  created_at timestamptz not null default now(),
+  unique (pos_image_hash, store_url)
+);
+
+create table if not exists public.variant_presets (
+  id uuid primary key,
+  name text not null,
+  options_json jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.product_categories enable row level security;
+alter table public.channel_category_map enable row level security;
+alter table public.channel_media_map enable row level security;
+alter table public.variant_presets enable row level security;
+revoke all on table public.product_categories, public.channel_category_map, public.channel_media_map, public.variant_presets from public, anon, authenticated;
+grant all on table public.product_categories, public.channel_category_map, public.channel_media_map, public.variant_presets to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0041_catalog_sync_rpcs.sql #######
+-- 0041_catalog_sync_rpcs.sql — Phase 1C catalog sync RPCs (after 0040; service_role only)
+create or replace function public.catalog_product_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sid uuid := nullif(p->>'store_product_id','')::uuid;
+  pid uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+  nm text := nullif(p->>'name','');
+begin
+  if sid is null or op is null then raise exception 'store_product_id/operation_id required'; end if;
+  select pos_product_id into pid from channel_catalog_map where store_product_id=sid and store_variant_id is null limit 1;
+  if del then
+    if pid is not null then update products set deleted_at=now(), active=0, updated_at=now() where id=pid; end if;
+    return jsonb_build_object('ok',true,'pos_product_id',pid);
+  end if;
+  if nm is null then raise exception 'name required'; end if;
+  if pid is null then
+    pid := gen_random_uuid();
+    insert into products (id,operation_id,name,sku,barcode,cost_price,retail_price,compare_price,stock,min_stock_alert,track_inventory,image_hash,is_service,product_type,description,short_description,tags_json,store_slug,active,created_at,updated_at)
+    values (pid,op,nm,nullif(p->>'sku',''),nullif(p->>'barcode',''),coalesce((p->>'cost_price')::numeric,0),coalesce((p->>'retail_price')::numeric,0),nullif(p->>'compare_price','')::numeric,0,coalesce((p->>'min_stock_alert')::numeric,5),1,nullif(p->>'image_hash',''),coalesce((p->>'is_service')::int,0),'simple',p->>'description',p->>'short_description',p->'tags_json',p->>'store_slug',coalesce((p->>'active')::int,1),now(),now());
+    insert into channel_catalog_map (id,store_product_id,store_variant_id,pos_product_id,pos_variant_id,sku,mapping_key)
+    values (gen_random_uuid(),sid,null,pid,null,coalesce(p->>'sku',''),'store:'||sid::text) on conflict (mapping_key) do nothing;
+  else
+    update products set name=nm, sku=coalesce(nullif(p->>'sku',''),sku), barcode=coalesce(nullif(p->>'barcode',''),barcode),
+      cost_price=coalesce((p->>'cost_price')::numeric,cost_price), retail_price=coalesce((p->>'retail_price')::numeric,retail_price),
+      compare_price=coalesce(nullif(p->>'compare_price','')::numeric,compare_price),
+      description=coalesce(p->>'description',description), short_description=coalesce(p->>'short_description',short_description),
+      tags_json=coalesce(p->'tags_json',tags_json), store_slug=coalesce(p->>'store_slug',store_slug),
+      image_hash=coalesce(nullif(p->>'image_hash',''),image_hash), active=coalesce((p->>'active')::int,active),
+      sync_version=coalesce(sync_version,1)+1, updated_at=now() where id=pid;
+  end if;
+  return jsonb_build_object('ok',true,'pos_product_id',pid);
+end; $$;
+
+create or replace function public.catalog_variant_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sp uuid := nullif(p->>'store_product_id','')::uuid;
+  pp uuid := nullif(p->>'pos_product_id','')::uuid;
+  vid uuid := nullif(p->>'variant_id','')::uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+begin
+  if pp is null and sp is not null then select pos_product_id into pp from channel_catalog_map where store_product_id=sp and store_variant_id is null limit 1; end if;
+  if pp is null or vid is null or op is null then raise exception 'product/variant_id/operation_id required'; end if;
+  if del then
+    update product_variants set deleted_at=now(), active=0, updated_at=now() where id=vid;
+    return jsonb_build_object('ok',true,'variant_id',vid);
+  end if;
+  insert into product_variants (id,operation_id,product_id,name,sku,barcode,cost_price,retail_price,stock,color,size,material,custom_option,custom_value,sort_order,image_url,image_hash,inventory_threshold,active,created_at,updated_at)
+  values (vid,op,pp,coalesce(nullif(p->>'name',''),'Default'),nullif(p->>'sku',''),nullif(p->>'barcode',''),nullif(p->>'cost_price','')::numeric,nullif(p->>'retail_price','')::numeric,coalesce((p->>'stock')::numeric,0),p->>'color',p->>'size',p->>'material',p->>'custom_option',p->>'custom_value',coalesce((p->>'sort_order')::int,0),p->>'image_url',p->>'image_hash',coalesce((p->>'inventory_threshold')::int,0),coalesce((p->>'active')::int,1),now(),now())
+  on conflict (id) do update set name=excluded.name,sku=excluded.sku,barcode=excluded.barcode,cost_price=excluded.cost_price,retail_price=excluded.retail_price,color=excluded.color,size=excluded.size,material=excluded.material,custom_option=excluded.custom_option,custom_value=excluded.custom_value,sort_order=excluded.sort_order,image_url=excluded.image_url,image_hash=excluded.image_hash,inventory_threshold=excluded.inventory_threshold,active=excluded.active,updated_at=now();
+  if sp is not null then
+    insert into channel_catalog_map (id,store_product_id,store_variant_id,pos_product_id,pos_variant_id,sku,mapping_key)
+    values (gen_random_uuid(),sp,vid,pp,vid,coalesce(p->>'sku',''),'store:'||sp::text||':'||vid::text) on conflict (mapping_key) do nothing;
+  end if;
+  return jsonb_build_object('ok',true,'variant_id',vid,'pos_product_id',pp);
+end; $$;
+
+revoke all on function public.catalog_product_upsert(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.catalog_variant_upsert(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.catalog_product_upsert(jsonb, uuid) to service_role;
+grant execute on function public.catalog_variant_upsert(jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0042_catalog_outbox.sql #######
+-- 0042_catalog_outbox.sql — Phase 1D POS catalog change outbox (apply after 0040/0041)
+create or replace function public.enqueue_catalog_change()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store_pid uuid; v_store_vid uuid; v_type text; v_payload jsonb;
+begin
+  if TG_TABLE_NAME = 'products' then
+    select store_product_id into v_store_pid from channel_catalog_map where pos_product_id = NEW.id and store_variant_id is null limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null then 'product_delete' else 'product_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'store_product_id', v_store_pid,
+      'name', NEW.name, 'sku', NEW.sku, 'barcode', NEW.barcode,
+      'price', NEW.retail_price, 'compare_price', NEW.compare_price, 'cost', NEW.cost_price,
+      'description', NEW.description, 'short_description', NEW.short_description,
+      'store_slug', NEW.store_slug, 'tags_json', NEW.tags_json, 'active', NEW.active,
+      'image_hash', NEW.image_hash, 'variants_json', NEW.variants_json, 'variant_data_json', NEW.variant_data_json);
+  elsif TG_TABLE_NAME = 'product_variants' then
+    select store_product_id, store_variant_id into v_store_pid, v_store_vid
+      from channel_catalog_map where pos_variant_id = NEW.id limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null or NEW.active = 0 then 'variant_delete' else 'variant_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'store_product_id', v_store_pid,
+      'store_variant_id', v_store_vid, 'variant_id', NEW.id, 'name', NEW.name, 'sku', NEW.sku,
+      'barcode', NEW.barcode, 'price', NEW.retail_price, 'compare_price', NEW.compare_price,
+      'stock', NEW.stock, 'color', NEW.color, 'size', NEW.size, 'material', NEW.material,
+      'custom_option', NEW.custom_option, 'custom_value', NEW.custom_value,
+      'sort_order', NEW.sort_order, 'image_url', NEW.image_url, 'active', NEW.active);
+  elsif TG_TABLE_NAME = 'categories' then
+    select store_category_id into v_store_pid from channel_category_map where pos_category_id = NEW.id limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null then 'category_delete' else 'category_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'store_category_id', v_store_pid,
+      'name', NEW.name, 'slug', NEW.slug, 'description', NEW.description,
+      'image_url', NEW.image_url, 'parent_id', NEW.parent_id, 'sort_order', NEW.sort_order, 'active', NEW.active);
+  end if;
+  insert into channel_sync_outbox (event_type, payload) values (v_type, v_payload);
+  return NEW;
+end; $$;
+
+drop trigger if exists trg_catalog_products_outbox on public.products;
+create trigger trg_catalog_products_outbox after update on public.products
+  for each row when (OLD.updated_at is distinct from NEW.updated_at) execute function public.enqueue_catalog_change();
+drop trigger if exists trg_catalog_variants_outbox on public.product_variants;
+create trigger trg_catalog_variants_outbox after update on public.product_variants
+  for each row execute function public.enqueue_catalog_change();
+drop trigger if exists trg_catalog_categories_outbox on public.categories;
+create trigger trg_catalog_categories_outbox after update on public.categories
+  for each row execute function public.enqueue_catalog_change();
+
+
+-- ####### SOURCE: supabase/migrations/0043_catalog_sync_complete.sql #######
+-- 0043_catalog_sync_complete.sql — Phase 1 catalog sync completion (apply after 0040-0042)
+-- Adds: idempotency log, SKU conflict guard, category/preset/image RPCs, auto-mapping on
+-- POS-created records, full outbox events (inserts + categories + presets + images), catalog batch.
+
+create table if not exists public.catalog_operation_log (
+  operation_id uuid primary key,
+  event_type text not null,
+  result jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+alter table public.catalog_operation_log enable row level security;
+revoke all on table public.catalog_operation_log from public, anon, authenticated;
+grant all on table public.catalog_operation_log to service_role;
+
+alter table public.product_variants add column if not exists color_hex text;
+grant select on public.variant_presets, public.product_categories to authenticated;
+drop policy if exists catalog_shared_read on public.variant_presets;
+create policy catalog_shared_read on public.variant_presets for select to authenticated using (true);
+drop policy if exists catalog_shared_read on public.product_categories;
+create policy catalog_shared_read on public.product_categories for select to authenticated using (true);
+alter table public.variant_presets add column if not exists attribute text;
+alter table public.variant_presets add column if not exists values_json jsonb;
+alter table public.variant_presets add column if not exists deleted_at timestamptz;
+
+-- ---------- product_categories helper: category ids (mapped) for a POS product ----------
+create or replace function public.catalog_product_category_ids(p_pos uuid)
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(distinct cm.store_category_id::text), '[]'::jsonb)
+    from public.product_categories pc
+    join public.channel_category_map cm on cm.pos_category_id = pc.category_id
+   where pc.product_id = p_pos;
+$$;
+
+create or replace function public.catalog_product_primary_category(p_pos uuid)
+returns uuid language sql security definer set search_path = public, pg_temp as $$
+  select cm.store_category_id
+    from public.products p
+    join public.channel_category_map cm on cm.pos_category_id = coalesce(
+      (select pc.category_id from public.product_categories pc where pc.product_id = p_pos and pc.is_primary limit 1),
+      p.category_id
+    )
+   where p.id = p_pos
+   limit 1;
+$$;
+
+-- ---------- catalog_product_upsert (idempotent, SKU conflict reject, category map) ----------
+create or replace function public.catalog_product_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sid uuid := nullif(p->>'store_product_id','')::uuid;
+  pid uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+  nm text := nullif(p->>'name','');
+  v_sku text := nullif(btrim(coalesce(p->>'sku','')), '');
+  v_cat uuid := nullif(p->>'store_category_id','')::uuid;
+  v_pos_cat uuid;
+  v_existing_sku uuid;
+  v_result jsonb;
+begin
+  perform set_config('app.catalog_sync','1',true);
+  if sid is null or op is null then raise exception 'store_product_id/operation_id required' using errcode='22023'; end if;
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+
+  select pos_product_id into pid from channel_catalog_map where store_product_id=sid and store_variant_id is null limit 1;
+  if del then
+    if pid is not null then update products set deleted_at=now(), active=0, updated_at=now() where id=pid; end if;
+    v_result := jsonb_build_object('ok',true,'pos_product_id',pid);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'product_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+  if nm is null then raise exception 'name required' using errcode='22023'; end if;
+
+  if v_sku is not null then
+    select id into v_existing_sku from products where lower(sku) = lower(v_sku) and (pid is null or id <> pid) limit 1;
+    if v_existing_sku is not null then
+      raise exception 'sku_conflict: SKU % already belongs to another POS product', v_sku using errcode='23505';
+    end if;
+  end if;
+
+  if v_cat is not null then
+    select pos_category_id into v_pos_cat from channel_category_map where store_category_id = v_cat limit 1;
+  end if;
+
+  if pid is null then
+    pid := gen_random_uuid();
+    insert into channel_catalog_map (id,store_product_id,store_variant_id,pos_product_id,pos_variant_id,sku,mapping_key)
+    values (gen_random_uuid(),sid,null,pid,null,v_sku,'store:'||sid::text) on conflict (mapping_key) do nothing;
+    insert into products (id,operation_id,name,sku,barcode,cost_price,retail_price,compare_price,stock,min_stock_alert,track_inventory,image_hash,is_service,product_type,description,short_description,tags_json,store_slug,active,category_id,created_at,updated_at)
+    values (pid,op,nm,v_sku,nullif(p->>'barcode',''),coalesce((p->>'cost_price')::numeric,0),coalesce((p->>'retail_price')::numeric,0),nullif(p->>'compare_price','')::numeric,0,coalesce((p->>'min_stock_alert')::numeric,5),1,nullif(p->>'image_hash',''),coalesce((p->>'is_service')::int,0),'simple',p->>'description',p->>'short_description',p->'tags_json',p->>'store_slug',coalesce((p->>'active')::int,1),v_pos_cat,now(),now());
+  else
+    update products set name=nm, sku=coalesce(v_sku,sku), barcode=coalesce(nullif(p->>'barcode',''),barcode),
+      cost_price=coalesce((p->>'cost_price')::numeric,cost_price), retail_price=coalesce((p->>'retail_price')::numeric,retail_price),
+      compare_price=coalesce(nullif(p->>'compare_price','')::numeric,compare_price),
+      description=coalesce(p->>'description',description), short_description=coalesce(p->>'short_description',short_description),
+      tags_json=coalesce(p->'tags_json',tags_json), store_slug=coalesce(p->>'store_slug',store_slug),
+      image_hash=coalesce(nullif(p->>'image_hash',''),image_hash), active=coalesce((p->>'active')::int,active),
+      category_id=coalesce(v_pos_cat,category_id),
+      sync_version=coalesce(sync_version,1)+1, updated_at=now() where id=pid;
+  end if;
+
+  if v_pos_cat is not null then
+    insert into product_categories (id,product_id,category_id,is_primary,sort_order)
+    values (gen_random_uuid(),pid,v_pos_cat,true,0)
+    on conflict (product_id,category_id) do nothing;
+  end if;
+  v_result := jsonb_build_object('ok',true,'pos_product_id',pid);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'product_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+
+-- ---------- catalog_variant_upsert (idempotent, resolves POS variant via mapping) ----------
+create or replace function public.catalog_variant_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sp uuid := nullif(p->>'store_product_id','')::uuid;
+  pp uuid := nullif(p->>'pos_product_id','')::uuid;
+  svid uuid := nullif(coalesce(p->>'store_variant_id', p->>'variant_id'),'')::uuid;
+  vid uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+  v_sku text := nullif(btrim(coalesce(p->>'sku','')), '');
+  v_existing_sku uuid;
+  v_result jsonb;
+begin
+  perform set_config('app.catalog_sync','1',true);
+  if op is null or svid is null then raise exception 'variant_id/operation_id required' using errcode='22023'; end if;
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+
+  select pos_variant_id into vid from channel_catalog_map where store_variant_id = svid limit 1;
+  if pp is null and sp is not null then
+    select pos_product_id into pp from channel_catalog_map where store_product_id=sp and store_variant_id is null limit 1;
+  end if;
+  if pp is null then raise exception 'pos product mapping required' using errcode='P0001'; end if;
+  if vid is null then vid := svid; end if;
+
+  if del then
+    update product_variants set deleted_at=now(), active=0, updated_at=now() where id=vid;
+    v_result := jsonb_build_object('ok',true,'variant_id',vid);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'variant_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+
+  if v_sku is not null then
+    select id into v_existing_sku from product_variants where lower(sku) = lower(v_sku) and id <> vid limit 1;
+    if v_existing_sku is not null then
+      raise exception 'sku_conflict: variant SKU % already belongs to another POS variant', v_sku using errcode='23505';
+    end if;
+  end if;
+
+  if sp is not null then
+    insert into channel_catalog_map (id,store_product_id,store_variant_id,pos_product_id,pos_variant_id,sku,mapping_key)
+    values (gen_random_uuid(),sp,svid,pp,vid,v_sku,'store:'||sp::text||':'||svid::text) on conflict (mapping_key) do nothing;
+  end if;
+  insert into product_variants (id,operation_id,product_id,name,sku,barcode,cost_price,retail_price,stock,color,color_hex,size,material,custom_option,custom_value,sort_order,image_url,image_hash,inventory_threshold,active,created_at,updated_at)
+  values (vid,op,pp,coalesce(nullif(p->>'name',''),'Default'),v_sku,nullif(p->>'barcode',''),nullif(p->>'cost_price','')::numeric,nullif(p->>'retail_price','')::numeric,coalesce((p->>'stock')::numeric,0),p->>'color',p->>'color_hex',p->>'size',p->>'material',p->>'custom_option',p->>'custom_value',coalesce((p->>'sort_order')::int,0),p->>'image_url',p->>'image_hash',coalesce((p->>'inventory_threshold')::int,0),coalesce((p->>'active')::int,1),now(),now())
+  on conflict (id) do update set name=excluded.name,sku=excluded.sku,barcode=excluded.barcode,cost_price=excluded.cost_price,retail_price=excluded.retail_price,color=excluded.color,color_hex=excluded.color_hex,size=excluded.size,material=excluded.material,custom_option=excluded.custom_option,custom_value=excluded.custom_value,sort_order=excluded.sort_order,image_url=excluded.image_url,image_hash=excluded.image_hash,inventory_threshold=excluded.inventory_threshold,active=excluded.active,updated_at=now();
+
+  v_result := jsonb_build_object('ok',true,'variant_id',vid,'pos_product_id',pp);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'variant_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+
+-- ---------- catalog_category_upsert ----------
+create or replace function public.catalog_category_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sid uuid := nullif(p->>'store_category_id','')::uuid;
+  pid uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+  nm text := nullif(p->>'name','');
+  v_parent uuid;
+  v_sparent uuid := nullif(p->>'store_parent_id','')::uuid;
+  v_result jsonb;
+begin
+  perform set_config('app.catalog_sync','1',true);
+  if sid is null or op is null then raise exception 'store_category_id/operation_id required' using errcode='22023'; end if;
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+  select pos_category_id into pid from channel_category_map where store_category_id = sid limit 1;
+  if del then
+    if pid is not null then update categories set deleted_at=now(), active=0, updated_at=now() where id=pid; end if;
+    v_result := jsonb_build_object('ok',true,'pos_category_id',pid);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'category_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+  if nm is null then raise exception 'name required' using errcode='22023'; end if;
+  if v_sparent is not null then select pos_category_id into v_parent from channel_category_map where store_category_id = v_sparent limit 1; end if;
+  if pid is null then
+    pid := gen_random_uuid();
+    insert into channel_category_map(id,store_category_id,pos_category_id) values (gen_random_uuid(),sid,pid) on conflict do nothing;
+    insert into categories(id,operation_id,name,slug,parent_id,sort_order,description,image_url,active,created_at,updated_at)
+    values (pid,op,nm,coalesce(nullif(p->>'slug',''),lower(regexp_replace(nm,'[^a-zA-Z0-9]+','-','g'))),v_parent,coalesce((p->>'sort_order')::int,0),p->>'description',p->>'image_url',coalesce((p->>'active')::int,1),now(),now());
+  else
+    update categories set name=nm, slug=coalesce(nullif(p->>'slug',''),slug), parent_id=v_parent,
+      sort_order=coalesce((p->>'sort_order')::int,sort_order), description=coalesce(p->>'description',description),
+      image_url=coalesce(p->>'image_url',image_url), active=coalesce((p->>'active')::int,active), updated_at=now()
+    where id=pid;
+  end if;
+  v_result := jsonb_build_object('ok',true,'pos_category_id',pid);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'category_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+
+-- ---------- catalog_preset_upsert ----------
+create or replace function public.catalog_preset_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  pid uuid := nullif(coalesce(p->>'preset_id', p->>'id'),'')::uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+  v_result jsonb;
+begin
+  perform set_config('app.catalog_sync','1',true);
+  if pid is null or op is null then raise exception 'preset_id/operation_id required' using errcode='22023'; end if;
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+  if del then
+    update variant_presets set deleted_at=now(), updated_at=now() where id=pid;
+    v_result := jsonb_build_object('ok',true,'preset_id',pid);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'preset_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+  insert into variant_presets(id,name,options_json,attribute,values_json,updated_at)
+  values (pid,coalesce(nullif(p->>'name',''),'Preset'),coalesce(p->'options_json','[]'::jsonb),p->>'attribute',p->'values')
+  on conflict (id) do update set name=excluded.name, options_json=excluded.options_json,
+    attribute=coalesce(excluded.attribute,variant_presets.attribute),
+    values_json=coalesce(excluded.values_json,variant_presets.values_json),
+    deleted_at=null, updated_at=now();
+  v_result := jsonb_build_object('ok',true,'preset_id',pid);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'preset_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+
+-- ---------- catalog_image_register ----------
+create or replace function public.catalog_image_register(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_hash text := nullif(p->>'image_hash','');
+  v_url text := nullif(p->>'store_url','');
+  v_result jsonb;
+begin
+  perform set_config('app.catalog_sync','1',true);
+  if op is null or v_hash is null or v_url is null then raise exception 'image_hash/store_url/operation_id required' using errcode='22023'; end if;
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+  insert into channel_media_map(pos_image_hash,store_url,mime_type,file_size)
+  values (v_hash,v_url,p->>'mime_type',(p->>'file_size')::int)
+  on conflict (pos_image_hash,store_url) do update set mime_type=excluded.mime_type, file_size=excluded.file_size;
+  v_result := jsonb_build_object('ok',true,'image_hash',v_hash);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'image_register',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+
+-- ---------- auto-map POS-created records (before outbox triggers via trigger name order) ----------
+create or replace function public.catalog_automap_product() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not exists (select 1 from channel_catalog_map where pos_product_id = NEW.id and store_variant_id is null) then
+    insert into channel_catalog_map(id,store_product_id,store_variant_id,pos_product_id,pos_variant_id,sku,mapping_key)
+    values (gen_random_uuid(),NEW.id,null,NEW.id,null,NEW.sku,'pos:'||NEW.id::text) on conflict do nothing;
+  end if;
+  return NEW;
+end; $$;
+
+create or replace function public.catalog_automap_variant() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_store uuid; v_pos uuid;
+begin
+  if exists (select 1 from channel_catalog_map where pos_variant_id = NEW.id) then return NEW; end if;
+  select store_product_id, pos_product_id into v_store, v_pos from channel_catalog_map where pos_product_id = NEW.product_id and store_variant_id is null limit 1;
+  if v_pos is null then v_store := NEW.product_id; v_pos := NEW.product_id; end if;
+  insert into channel_catalog_map(id,store_product_id,store_variant_id,pos_product_id,pos_variant_id,sku,mapping_key)
+  values (gen_random_uuid(),v_store,NEW.id,v_pos,NEW.id,NEW.sku,'pos:'||v_pos::text||':'||NEW.id::text) on conflict do nothing;
+  return NEW;
+end; $$;
+
+create or replace function public.catalog_automap_category() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not exists (select 1 from channel_category_map where pos_category_id = NEW.id) then
+    insert into channel_category_map(id,store_category_id,pos_category_id) values (gen_random_uuid(),NEW.id,NEW.id) on conflict do nothing;
+  end if;
+  return NEW;
+end; $$;
+
+-- ---------- unified outbox enqueue (INSERT + UPDATE) ----------
+create or replace function public.enqueue_catalog_change() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store_pid uuid; v_store_vid uuid; v_type text; v_payload jsonb;
+  v_store_parent uuid;
+begin
+  if coalesce(current_setting('app.catalog_sync', true), '') = '1' then return coalesce(NEW, OLD); end if;
+  if TG_TABLE_NAME = 'products' then
+    select store_product_id into v_store_pid from channel_catalog_map where pos_product_id = NEW.id and store_variant_id is null limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null then 'product_delete' else 'product_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'store_product_id', v_store_pid, 'pos_product_id', NEW.id,
+      'name', NEW.name, 'sku', NEW.sku, 'barcode', NEW.barcode,
+      'price', NEW.retail_price, 'compare_price', NEW.compare_price, 'cost', NEW.cost_price,
+      'description', NEW.description, 'short_description', NEW.short_description,
+      'store_slug', NEW.store_slug, 'tags_json', NEW.tags_json, 'active', NEW.active,
+      'is_service', NEW.is_service, 'min_stock_alert', NEW.min_stock_alert,
+      'image_hash', NEW.image_hash, 'variants_json', NEW.variants_json, 'variant_data_json', NEW.variant_data_json,
+      'category_ids', public.catalog_product_category_ids(NEW.id),
+      'primary_category_id', public.catalog_product_primary_category(NEW.id));
+  elsif TG_TABLE_NAME = 'product_variants' then
+    select store_product_id, store_variant_id into v_store_pid, v_store_vid
+      from channel_catalog_map where pos_variant_id = NEW.id limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null or NEW.active = 0 then 'variant_delete' else 'variant_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'store_product_id', v_store_pid,
+      'store_variant_id', v_store_vid, 'variant_id', v_store_vid, 'name', NEW.name, 'sku', NEW.sku,
+      'barcode', NEW.barcode, 'price', NEW.retail_price, 'compare_price', NEW.compare_price,
+      'stock', NEW.stock, 'color', NEW.color, 'color_hex', NEW.color_hex, 'size', NEW.size, 'material', NEW.material,
+      'custom_option', NEW.custom_option, 'custom_value', NEW.custom_value,
+      'sort_order', NEW.sort_order, 'image_url', NEW.image_url, 'image_hash', NEW.image_hash,
+      'inventory_threshold', NEW.inventory_threshold, 'active', NEW.active);
+  elsif TG_TABLE_NAME = 'categories' then
+    select store_category_id into v_store_pid from channel_category_map where pos_category_id = NEW.id limit 1;
+    if v_store_pid is null then return NEW; end if;
+    v_type := case when NEW.deleted_at is not null then 'category_delete' else 'category_upsert' end;
+    if NEW.parent_id is not null then select store_category_id into v_store_parent from channel_category_map where pos_category_id = NEW.parent_id limit 1; end if;
+    v_payload := jsonb_build_object('type', v_type, 'store_category_id', v_store_pid,
+      'name', NEW.name, 'slug', NEW.slug, 'description', NEW.description,
+      'image_url', NEW.image_url, 'store_parent_id', v_store_parent,
+      'sort_order', NEW.sort_order, 'active', NEW.active);
+  elsif TG_TABLE_NAME = 'variant_presets' then
+    v_type := case when NEW.deleted_at is not null then 'preset_delete' else 'preset_upsert' end;
+    v_payload := jsonb_build_object('type', v_type, 'preset_id', NEW.id, 'name', NEW.name,
+      'attribute', NEW.attribute, 'values', NEW.values_json, 'options_json', NEW.options_json);
+  elsif TG_TABLE_NAME = 'product_images' then
+    if TG_OP = 'DELETE' then
+      select store_product_id into v_store_pid from channel_catalog_map where pos_product_id = OLD.product_id and store_variant_id is null limit 1;
+      if v_store_pid is null then return OLD; end if;
+      v_payload := jsonb_build_object('type', 'image_delete', 'store_product_id', v_store_pid,
+        'image_hash', OLD.image_hash, 'storage_path', OLD.storage_path, 'mime_type', OLD.mime_type, 'file_size', OLD.file_size);
+    else
+      select store_product_id into v_store_pid from channel_catalog_map where pos_product_id = NEW.product_id and store_variant_id is null limit 1;
+      if v_store_pid is null then return NEW; end if;
+      v_payload := jsonb_build_object('type', 'image_upsert', 'store_product_id', v_store_pid,
+        'image_hash', NEW.image_hash, 'storage_path', NEW.storage_path, 'mime_type', NEW.mime_type,
+        'file_size', NEW.file_size,
+        'is_primary', coalesce((select image_hash = NEW.image_hash from products where id = NEW.product_id), false));
+    end if;
+  else
+    return NEW;
+  end if;
+  insert into channel_sync_outbox (event_type, payload) values (v_type, v_payload);
+  return NEW;
+end; $$;
+
+-- product_categories changes → refresh product_upsert event
+create or replace function public.enqueue_product_categories_change() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_pos uuid := coalesce(NEW.product_id, OLD.product_id);
+begin
+  update products set updated_at = now() where id = v_pos;
+  return coalesce(NEW, OLD);
+end; $$;
+
+drop trigger if exists trg_catalog_map_products on public.products;
+create trigger trg_catalog_map_products after insert on public.products for each row execute function public.catalog_automap_product();
+drop trigger if exists trg_catalog_map_variants on public.product_variants;
+create trigger trg_catalog_map_variants after insert on public.product_variants for each row execute function public.catalog_automap_variant();
+drop trigger if exists trg_catalog_map_categories on public.categories;
+create trigger trg_catalog_map_categories after insert on public.categories for each row execute function public.catalog_automap_category();
+
+drop trigger if exists trg_catalog_products_outbox on public.products;
+create trigger trg_catalog_products_outbox after insert or update on public.products
+  for each row execute function public.enqueue_catalog_change();
+drop trigger if exists trg_catalog_variants_outbox on public.product_variants;
+create trigger trg_catalog_variants_outbox after insert or update on public.product_variants
+  for each row execute function public.enqueue_catalog_change();
+drop trigger if exists trg_catalog_categories_outbox on public.categories;
+create trigger trg_catalog_categories_outbox after insert or update on public.categories
+  for each row execute function public.enqueue_catalog_change();
+drop trigger if exists trg_catalog_presets_outbox on public.variant_presets;
+create trigger trg_catalog_presets_outbox after insert or update on public.variant_presets
+  for each row execute function public.enqueue_catalog_change();
+drop trigger if exists trg_catalog_images_outbox on public.product_images;
+create trigger trg_catalog_images_outbox after insert or update or delete on public.product_images
+  for each row execute function public.enqueue_catalog_change();
+drop trigger if exists trg_catalog_product_categories on public.product_categories;
+create trigger trg_catalog_product_categories after insert or update or delete on public.product_categories
+  for each row execute function public.enqueue_product_categories_change();
+
+-- ---------- outbox batch RPCs ----------
+create or replace function public.channel_outbox_batch(p_limit integer default 50)
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  with pending as (
+    select id, payload from public.channel_sync_outbox
+     where status = 'pending' and event_type = 'stock_delta'
+     order by created_at limit greatest(1, least(coalesce(p_limit, 50), 200))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'outbox_id', p.id,
+    'store_product_id', p.payload->>'store_product_id',
+    'store_variant_id', nullif(p.payload->>'store_variant_id', ''),
+    'stock', coalesce((
+      select sum(l.quantity) from public.inventory_ledger l
+       where l.product_id::text = p.payload->>'pos_product_id'
+         and (nullif(p.payload->>'pos_variant_id', '') is null or l.variant_id::text = p.payload->>'pos_variant_id')
+    ), 0)
+  )), '[]'::jsonb) from pending p;
+$$;
+
+create or replace function public.channel_catalog_outbox_batch(p_limit integer default 50)
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  with pending as (
+    select id, event_type, payload from public.channel_sync_outbox
+     where status = 'pending' and event_type in ('product_upsert','product_delete','variant_upsert','variant_delete',
+       'category_upsert','category_delete','preset_upsert','preset_delete','image_upsert','image_delete')
+     order by created_at limit greatest(1, least(coalesce(p_limit, 50), 200))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('outbox_id', p.id, 'event_type', p.event_type, 'payload', p.payload)), '[]'::jsonb)
+  from pending p;
+$$;
+
+revoke all on function public.catalog_product_upsert(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.catalog_variant_upsert(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.catalog_category_upsert(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.catalog_preset_upsert(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.catalog_image_register(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.channel_catalog_outbox_batch(integer) from public, anon, authenticated;
+grant execute on function public.catalog_product_upsert(jsonb, uuid) to service_role;
+grant execute on function public.catalog_variant_upsert(jsonb, uuid) to service_role;
+grant execute on function public.catalog_category_upsert(jsonb, uuid) to service_role;
+grant execute on function public.catalog_preset_upsert(jsonb, uuid) to service_role;
+grant execute on function public.catalog_image_register(jsonb, uuid) to service_role;
+grant execute on function public.channel_catalog_outbox_batch(integer) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0044_media_sync.sql #######
+-- 0044_media_sync.sql — Phase 1F media pipeline: register imported e-store images into POS product_images
+create or replace function public.catalog_image_register(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_hash text := nullif(p->>'image_hash','');
+  v_url text := nullif(p->>'store_url','');
+  v_path text := nullif(p->>'storage_path','');
+  v_mime text := coalesce(nullif(p->>'mime_type',''), 'image/webp');
+  v_size integer := coalesce((p->>'file_size')::int, 0);
+  v_sp uuid := nullif(p->>'store_product_id','')::uuid;
+  v_pp uuid := nullif(p->>'pos_product_id','')::uuid;
+  v_primary boolean := coalesce((p->>'is_primary')::boolean, false);
+  v_result jsonb;
+begin
+  if op is null or v_hash is null or v_url is null then raise exception 'image_hash/store_url/operation_id required' using errcode='22023'; end if;
+  perform set_config('app.catalog_sync','1',true);
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+
+  if v_pp is null and v_sp is not null then
+    select pos_product_id into v_pp from channel_catalog_map where store_product_id = v_sp and store_variant_id is null limit 1;
+  end if;
+
+  insert into channel_media_map(pos_image_hash,store_url,mime_type,file_size)
+  values (v_hash,v_url,v_mime,v_size)
+  on conflict (pos_image_hash,store_url) do update set mime_type=excluded.mime_type, file_size=excluded.file_size;
+
+  if v_pp is not null and v_path is not null then
+    insert into product_images(id,operation_id,product_id,image_hash,storage_path,mime_type,file_size)
+    values (gen_random_uuid(),op,v_pp,v_hash,v_path,v_mime,v_size)
+    on conflict (operation_id) do nothing;
+    if v_primary or not exists (select 1 from products where id = v_pp and image_hash is not null) then
+      update products set image_hash = v_hash, updated_at = now() where id = v_pp;
+    end if;
+  end if;
+
+  v_result := jsonb_build_object('ok',true,'image_hash',v_hash,'pos_product_id',v_pp,'stored',(v_path is not null));
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'image_register',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+revoke all on function public.catalog_image_register(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.catalog_image_register(jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0045_order_metadata.sql #######
+-- 0045_order_metadata.sql — Phase 2A additive order mirror schema (safe: columns default for existing rows)
+alter table public.sales add column if not exists order_type text not null default 'counter';
+alter table public.sales add column if not exists fulfillment_status text not null default 'fulfilled';
+alter table public.sales add column if not exists payment_status text not null default 'paid';
+alter table public.sales add column if not exists due_amount numeric not null default 0;
+alter table public.sales add column if not exists order_number text;
+alter table public.sales add column if not exists store_order_id uuid;
+alter table public.sales add column if not exists shipping_amount numeric not null default 0;
+alter table public.sales add column if not exists discount_code text;
+alter table public.sales add column if not exists customer_notes text;
+alter table public.sales add column if not exists staff_notes text;
+alter table public.sales add column if not exists courier_name text;
+alter table public.sales add column if not exists tracking_number text;
+alter table public.sales add column if not exists tracking_url text;
+alter table public.sales add column if not exists dispatched_at timestamptz;
+alter table public.sales add column if not exists delivered_at timestamptz;
+alter table public.sales add column if not exists cancel_reason text;
+alter table public.sales add column if not exists shipping_address_json jsonb;
+alter table public.sales add column if not exists billing_address_json jsonb;
+alter table public.sales add column if not exists deleted_at timestamptz;
+alter table public.sales add column if not exists sync_version integer not null default 1;
+alter table public.sales add column if not exists updated_by text;
+
+alter table public.sale_items add column if not exists sku text;
+alter table public.sale_items add column if not exists variant_label text;
+alter table public.sale_items add column if not exists image_url text;
+alter table public.sale_items add column if not exists modifiers_json jsonb;
+alter table public.sale_items add column if not exists tax_amount numeric not null default 0;
+
+alter table public.customers add column if not exists company text;
+alter table public.customers add column if not exists notes text;
+alter table public.customers add column if not exists deleted_at timestamptz;
+
+create table if not exists public.customer_addresses (
+  id uuid primary key,
+  operation_id uuid not null unique,
+  customer_id uuid not null,
+  label text,
+  full_name text,
+  phone text,
+  email text,
+  address_line1 text,
+  address_line2 text,
+  area text,
+  city text,
+  state text,
+  postal_code text,
+  country text default 'Pakistan',
+  landmark text,
+  latitude numeric,
+  longitude numeric,
+  is_default boolean not null default false,
+  deleted_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_customer_addresses_customer on public.customer_addresses(customer_id);
+
+create table if not exists public.channel_order_map (
+  id uuid primary key default gen_random_uuid(),
+  store_order_id uuid not null unique,
+  store_order_number text,
+  pos_sale_id uuid unique,
+  invoice_number text,
+  channel text not null default 'online',
+  sync_status text not null default 'pending',
+  last_error text,
+  last_synced_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_channel_order_map_store on public.channel_order_map(store_order_id);
+create index if not exists idx_channel_order_map_pos on public.channel_order_map(pos_sale_id);
+
+alter table public.customer_addresses enable row level security;
+alter table public.channel_order_map enable row level security;
+revoke all on table public.customer_addresses, public.channel_order_map from public, anon, authenticated;
+grant all on table public.customer_addresses, public.channel_order_map to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0046_order_sync.sql #######
+-- 0046_order_sync.sql — Phase 2C POS -> e-store order outbox + mapping
+
+create or replace function public.catalog_order_payload(p_sale uuid)
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'pos_sale_id', s.id,
+    'store_order_id', coalesce(m.store_order_id, s.id),
+    'channel', s.channel,
+    'invoice_number', s.invoice_number,
+    'order_number', coalesce(s.order_number, s.invoice_number),
+    'order_type', s.order_type,
+    'status', s.status,
+    'fulfillment_status', s.fulfillment_status,
+    'payment_status', s.payment_status,
+    'payment_method', s.payment_method,
+    'customer_id', s.customer_id,
+    'customer_name', s.customer_name,
+    'customer_phone', c.phone,
+    'customer_email', c.email,
+    'subtotal', s.subtotal,
+    'discount_amount', s.discount_amount,
+    'discount_code', s.discount_code,
+    'tax_amount', s.tax_amount,
+    'shipping_amount', s.shipping_amount,
+    'extra_charges', s.extra_charges,
+    'total', s.total_amount,
+    'paid_amount', greatest(coalesce(s.total_amount,0) - coalesce(s.due_amount,0), 0),
+    'tendered_amount', s.tendered_amount,
+    'change_amount', s.change_amount,
+    'due_amount', s.due_amount,
+    'refunded_amount', s.refunded_amount,
+    'notes', s.customer_notes,
+    'staff_notes', s.staff_notes,
+    'courier_name', s.courier_name,
+    'tracking_number', s.tracking_number,
+    'tracking_url', s.tracking_url,
+    'dispatched_at', s.dispatched_at,
+    'delivered_at', s.delivered_at,
+    'cancel_reason', s.cancel_reason,
+    'shipping_address', s.shipping_address_json,
+    'billing_address', s.billing_address_json,
+    'deleted_at', s.deleted_at,
+    'sold_at', s.sold_at,
+    'updated_at', s.updated_at,
+    'items', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', si.id, 'product_id', si.product_id, 'variant_id', si.variant_id,
+        'name', si.name, 'sku', si.sku, 'variant_label', si.variant_label,
+        'image_url', si.image_url, 'quantity', si.quantity, 'unit_price', si.unit_price,
+        'unit_cost', si.unit_cost, 'discount', si.discount, 'tax_amount', si.tax_amount,
+        'line_total', si.total_price, 'notes', si.notes, 'modifiers', si.modifiers_json
+      ) order by si.created_at)
+      from public.sale_items si where si.sale_id = s.id
+    ), '[]'::jsonb),
+    'payments', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'mode', p.mode_code, 'amount', p.amount, 'paid_at', p.created_at))
+      from public.payments p where p.sale_id = s.id
+    ), '[]'::jsonb)
+  )
+  from public.sales s
+  left join public.customers c on c.id = s.customer_id
+  left join public.channel_order_map m on m.pos_sale_id = s.id
+  where s.id = p_sale;
+$$;
+
+create or replace function public.enqueue_order_change()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_row record; v_sale uuid; v_store uuid; v_type text; v_payload jsonb;
+begin
+  if coalesce(current_setting('app.order_sync', true), '') = '1' then return coalesce(NEW, OLD); end if;
+  if TG_TABLE_NAME = 'sales' then
+    if TG_OP = 'DELETE' then
+      v_sale := OLD.id;
+      select store_order_id into v_store from channel_order_map where pos_sale_id = v_sale limit 1;
+      if v_store is null then return OLD; end if;
+      insert into channel_sync_outbox(event_type, payload)
+      values ('order_delete', jsonb_build_object('type','order_delete','store_order_id',v_store,'pos_sale_id',v_sale));
+      return OLD;
+    end if;
+    v_row := NEW;
+    v_sale := v_row.id;
+    v_store := coalesce(v_row.store_order_id, v_row.id);
+    insert into channel_order_map(store_order_id, store_order_number, pos_sale_id, invoice_number, channel)
+    values (v_store, v_row.invoice_number, v_row.id, v_row.invoice_number, coalesce(v_row.channel,'pos'))
+    on conflict (store_order_id) do update set
+      store_order_number = excluded.store_order_number,
+      pos_sale_id = excluded.pos_sale_id,
+      invoice_number = excluded.invoice_number,
+      channel = excluded.channel,
+      updated_at = now();
+    v_payload := public.catalog_order_payload(v_row.id);
+    v_type := case when v_row.deleted_at is not null or v_row.status in ('void','cancelled','deleted') then 'order_delete' else 'order_upsert' end;
+    if v_type = 'order_delete' then
+      v_payload := v_payload || jsonb_build_object('type','order_delete');
+    else
+      v_payload := v_payload || jsonb_build_object('type','order_upsert');
+    end if;
+    insert into channel_sync_outbox(event_type, payload) values (v_type, v_payload);
+    return NEW;
+  elsif TG_TABLE_NAME = 'sale_items' then
+    if TG_OP = 'DELETE' then v_sale := OLD.sale_id; else v_sale := NEW.sale_id; end if;
+    select store_order_id into v_store from channel_order_map where pos_sale_id = v_sale limit 1;
+    if v_store is null then return coalesce(NEW, OLD); end if;
+    v_payload := public.catalog_order_payload(v_sale) || jsonb_build_object('type','order_upsert');
+    insert into channel_sync_outbox(event_type, payload) values ('order_upsert', v_payload);
+    return coalesce(NEW, OLD);
+  end if;
+  return coalesce(NEW, OLD);
+end; $$;
+
+drop trigger if exists trg_order_sync_sales on public.sales;
+create trigger trg_order_sync_sales after insert or update or delete on public.sales
+  for each row execute function public.enqueue_order_change();
+drop trigger if exists trg_order_sync_items on public.sale_items;
+create trigger trg_order_sync_items after insert or update or delete on public.sale_items
+  for each row execute function public.enqueue_order_change();
+
+create or replace function public.channel_order_outbox_batch(p_limit integer default 50)
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  with pending as (
+    select id, event_type, payload from public.channel_sync_outbox
+     where status = 'pending' and event_type in ('order_upsert','order_delete')
+     order by created_at limit greatest(1, least(coalesce(p_limit, 50), 200))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('outbox_id', p.id, 'event_type', p.event_type, 'payload', p.payload)), '[]'::jsonb)
+  from pending p;
+$$;
+revoke all on function public.channel_order_outbox_batch(integer) from public, anon, authenticated;
+grant execute on function public.channel_order_outbox_batch(integer) to service_role;
+revoke all on function public.catalog_order_payload(uuid) from public, anon, authenticated;
+grant execute on function public.catalog_order_payload(uuid) to service_role;
+
+-- ####### SOURCE: supabase/migrations/0047_order_mirror.sql #######
+-- 0047_order_mirror.sql — Phase 2D e-store order -> POS mirrored sale (channel='online', no stock deduction here)
+create or replace function public.online_order_mirror(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store uuid := nullif(p->>'store_order_id','')::uuid;
+  v_sale uuid;
+  v_del boolean := coalesce(p->>'action','upsert') = 'delete';
+  v_status text := lower(coalesce(p->>'status','pending'));
+  v_sale_status text;
+  v_fulfill text := lower(coalesce(p->>'fulfillment_status','unfulfilled'));
+  v_pay text := lower(coalesce(p->>'payment_status','unpaid'));
+  v_invoice text;
+  v_order_number text := nullif(p->>'order_number','');
+  v_item jsonb; v_idx int := 0;
+  v_pp uuid; v_pv uuid;
+  v_product uuid; v_variant uuid;
+  v_qty numeric; v_price numeric; v_total numeric;
+  v_result jsonb;
+  v_cust_name text := nullif(p->>'customer_name','');
+begin
+  if v_store is null or op is null then raise exception 'store_order_id/operation_id required' using errcode='22023'; end if;
+  perform set_config('app.order_sync','1',true);
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+
+  select pos_sale_id into v_sale from channel_order_map where store_order_id = v_store limit 1;
+
+  if v_del then
+    if v_sale is not null then
+      update sales set deleted_at = now(), status = 'cancelled', fulfillment_status = 'cancelled', updated_at = now() where id = v_sale;
+    end if;
+    v_result := jsonb_build_object('ok',true,'pos_sale_id',v_sale,'deleted',true);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'order_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+
+  v_sale_status := case
+    when v_status in ('delivered','completed') then 'completed'
+    when v_status in ('cancelled','canceled') then 'cancelled'
+    when v_status in ('refunded','returned') then 'refunded'
+    when v_status = 'void' then 'void'
+    when v_status in ('shipped','out_for_delivery') then 'shipped'
+    when v_status = 'confirmed' then 'confirmed'
+    when v_status = 'processing' then 'processing'
+    else 'pending' end;
+
+  if v_sale is null then
+    v_sale := gen_random_uuid();
+    v_invoice := 'ONL-' || upper(coalesce(substring(nullif(p->>'order_number','') from 1 for 16), substring(v_store::text from 1 for 8))) || '-' || substring(op::text from 1 for 4);
+    insert into channel_order_map(store_order_id, store_order_number, pos_sale_id, invoice_number, channel, sync_status, last_synced_at)
+    values (v_store, v_order_number, v_sale, v_invoice, 'online', 'synced', now())
+    on conflict (store_order_id) do update set pos_sale_id = excluded.pos_sale_id, store_order_number = excluded.store_order_number,
+      invoice_number = excluded.invoice_number, channel = 'online', sync_status = 'synced', last_synced_at = now(), updated_at = now();
+    insert into sales (
+      id, operation_id, invoice_number, device_id, customer_id, customer_name, subtotal, discount_amount,
+      tax_amount, extra_charges, total_amount, tendered_amount, change_amount, payment_method, status,
+      refunded_amount, notes, sold_at, created_at, updated_at, channel, order_type, fulfillment_status,
+      payment_status, due_amount, order_number, store_order_id, shipping_amount, discount_code,
+      customer_notes, staff_notes, courier_name, tracking_number, tracking_url, delivered_at, cancel_reason,
+      shipping_address_json, billing_address_json
+    ) values (
+      v_sale, op, v_invoice, 'estore', null, coalesce(v_cust_name,'Online Customer'),
+      coalesce((p->>'subtotal')::numeric,0), coalesce((p->>'discount_amount')::numeric,0),
+      coalesce((p->>'tax_amount')::numeric,0), coalesce((p->>'extra_charges')::numeric,0),
+      coalesce((p->>'total')::numeric,0), coalesce((p->>'tendered_amount')::numeric, coalesce((p->>'paid_amount')::numeric,0)),
+      0, coalesce(nullif(p->>'payment_method',''),'online'), v_sale_status,
+      coalesce((p->>'refunded_amount')::numeric,0), p->>'notes', coalesce((p->>'sold_at')::timestamptz, now()), now(), now(),
+      'online', 'delivery', v_fulfill, v_pay, coalesce((p->>'due_amount')::numeric,0),
+      coalesce(v_order_number, p->>'invoice_number'), v_store, coalesce((p->>'shipping_amount')::numeric,0),
+      p->>'discount_code', p->>'notes', p->>'staff_notes', p->>'courier_name', p->>'tracking_number', p->>'tracking_url',
+      nullif(p->>'delivered_at','')::timestamptz, p->>'cancel_reason', p->'shipping_address', p->'billing_address'
+    );
+  else
+    update sales set
+      customer_name = coalesce(v_cust_name, customer_name),
+      subtotal = coalesce((p->>'subtotal')::numeric, subtotal),
+      discount_amount = coalesce((p->>'discount_amount')::numeric, discount_amount),
+      tax_amount = coalesce((p->>'tax_amount')::numeric, tax_amount),
+      extra_charges = coalesce((p->>'extra_charges')::numeric, extra_charges),
+      total_amount = coalesce((p->>'total')::numeric, total_amount),
+      tendered_amount = coalesce((p->>'tendered_amount')::numeric, tendered_amount),
+      payment_method = coalesce(nullif(p->>'payment_method',''), payment_method),
+      status = v_sale_status,
+      refunded_amount = coalesce((p->>'refunded_amount')::numeric, refunded_amount),
+      notes = coalesce(p->>'notes', notes),
+      channel = 'online',
+      fulfillment_status = v_fulfill,
+      payment_status = v_pay,
+      due_amount = coalesce((p->>'due_amount')::numeric, due_amount),
+      order_number = coalesce(v_order_number, order_number),
+      shipping_amount = coalesce((p->>'shipping_amount')::numeric, shipping_amount),
+      discount_code = coalesce(p->>'discount_code', discount_code),
+      staff_notes = coalesce(p->>'staff_notes', staff_notes),
+      courier_name = coalesce(p->>'courier_name', courier_name),
+      tracking_number = coalesce(p->>'tracking_number', tracking_number),
+      tracking_url = coalesce(p->>'tracking_url', tracking_url),
+      delivered_at = coalesce(nullif(p->>'delivered_at','')::timestamptz, delivered_at),
+      cancel_reason = coalesce(p->>'cancel_reason', cancel_reason),
+      shipping_address_json = coalesce(p->'shipping_address', shipping_address_json),
+      billing_address_json = coalesce(p->'billing_address', billing_address_json),
+      deleted_at = null,
+      sync_version = coalesce(sync_version,1) + 1,
+      updated_at = now()
+    where id = v_sale;
+  end if;
+
+  -- Mirror line items (replace snapshot; stock ledger is untouched here).
+  delete from sale_items where sale_id = v_sale;
+  for v_item in select value from jsonb_array_elements(coalesce(p->'items', '[]'::jsonb)) loop
+    v_idx := v_idx + 1;
+    v_pp := nullif(v_item->>'product_id','')::uuid;
+    v_pv := nullif(v_item->>'variant_id','')::uuid;
+    v_product := null; v_variant := null;
+    if v_pp is not null then
+      select m.pos_product_id, m.pos_variant_id into v_product, v_variant
+        from channel_catalog_map m
+       where m.store_product_id = v_pp
+         and (v_pv is null or m.store_variant_id = v_pv or m.store_variant_id is null)
+       order by (m.store_variant_id is not null) desc limit 1;
+    end if;
+    v_qty := coalesce((v_item->>'quantity')::numeric, 1);
+    v_price := coalesce((v_item->>'unit_price')::numeric, 0);
+    v_total := coalesce((v_item->>'line_total')::numeric, v_qty * v_price);
+    insert into sale_items (
+      id, operation_id, sale_id, product_id, variant_id, name, quantity, unit_price, unit_cost,
+      discount, total_price, notes, sku, variant_label, image_url, modifiers_json, tax_amount, created_at
+    ) values (
+      gen_random_uuid(), md5(op::text || ':item:' || v_idx::text)::uuid, v_sale, v_product, coalesce(v_variant, v_pv),
+      coalesce(nullif(v_item->>'name',''), 'Item'), v_qty, v_price, coalesce((v_item->>'unit_cost')::numeric,0),
+      coalesce((v_item->>'discount')::numeric,0), v_total, v_item->>'notes', v_item->>'sku',
+      v_item->>'variant_label', v_item->>'image_url', v_item->'modifiers', coalesce((v_item->>'tax_amount')::numeric,0), now()
+    );
+  end loop;
+
+  -- Mirror a single payment summary row when paid (idempotent per operation).
+  if coalesce((p->>'paid_amount')::numeric, 0) > 0 then
+    insert into payments(id, operation_id, sale_id, mode_code, amount, reference, device_id, created_at)
+    values (gen_random_uuid(), md5(op::text || ':payment')::uuid, v_sale,
+      coalesce(nullif(p->>'payment_method',''), 'online'), (p->>'paid_amount')::numeric,
+      nullif(p->>'order_number',''), 'estore', now())
+    on conflict (operation_id) do nothing;
+  end if;
+
+  v_result := jsonb_build_object('ok',true,'pos_sale_id',v_sale,'invoice_number',coalesce(v_invoice,(select invoice_number from sales where id=v_sale)));
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'order_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+revoke all on function public.online_order_mirror(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.online_order_mirror(jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0048_customer_sync.sql #######
+-- 0048_customer_sync.sql — Phase 3A e-store customer/profile -> POS customer mapping (no auth/password sync)
+create table if not exists public.channel_customer_map (
+  id uuid primary key default gen_random_uuid(),
+  store_customer_id uuid not null unique,
+  pos_customer_id uuid not null unique,
+  phone_normalized text,
+  email_normalized text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_channel_customer_map_phone on public.channel_customer_map(phone_normalized);
+create index if not exists idx_channel_customer_map_email on public.channel_customer_map(email_normalized);
+alter table public.channel_customer_map enable row level security;
+revoke all on table public.channel_customer_map from public, anon, authenticated;
+grant all on table public.channel_customer_map to service_role;
+
+create or replace function public.norm_phone(p text)
+returns text language sql immutable as $$
+  select nullif(regexp_replace(coalesce(p,''), '[^0-9]', '', 'g'), '');
+$$;
+
+create or replace function public.catalog_customer_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sid uuid := nullif(p->>'store_customer_id','')::uuid;
+  pid uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+  nm text := nullif(btrim(coalesce(p->>'name','')), '');
+  ph text := nullif(btrim(coalesce(p->>'phone','')), '');
+  nph text := public.norm_phone(ph);
+  em text := nullif(lower(btrim(coalesce(p->>'email',''))), '');
+  ad text := nullif(btrim(coalesce(p->>'address','')), '');
+  v_result jsonb;
+begin
+  if sid is null or op is null then raise exception 'store_customer_id/operation_id required' using errcode='22023'; end if;
+  perform set_config('app.catalog_sync','1',true);
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+  select pos_customer_id into pid from channel_customer_map where store_customer_id = sid limit 1;
+  if del then
+    if pid is not null then update customers set active = 0, deleted_at = now(), updated_at = now() where id = pid; end if;
+    v_result := jsonb_build_object('ok',true,'pos_customer_id',pid);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'customer_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+  if nm is null then raise exception 'name required' using errcode='22023'; end if;
+
+  if pid is null then
+    select c.id into pid from customers c
+      where c.deleted_at is null and (
+        (nph is not null and public.norm_phone(c.phone) = nph) or
+        (em is not null and lower(c.email) = em)
+      )
+      order by created_at limit 1;
+  end if;
+  if pid is null then
+    pid := gen_random_uuid();
+    insert into customers(id, operation_id, name, phone, email, address, credit_limit, current_balance, active, created_at, updated_at)
+    values (pid, op, nm, ph, em, ad, 0, 0, 1, now(), now());
+  else
+    update customers set
+      name = coalesce(nm, name),
+      phone = coalesce(ph, phone),
+      email = coalesce(em, email),
+      address = coalesce(ad, address),
+      active = 1,
+      deleted_at = null,
+      updated_at = now()
+    where id = pid;
+  end if;
+  insert into channel_customer_map(store_customer_id, pos_customer_id, phone_normalized, email_normalized)
+  values (sid, pid, nph, em)
+  on conflict (store_customer_id) do update set
+    pos_customer_id = excluded.pos_customer_id,
+    phone_normalized = excluded.phone_normalized,
+    email_normalized = excluded.email_normalized,
+    updated_at = now();
+  v_result := jsonb_build_object('ok',true,'pos_customer_id',pid);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'customer_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+
+revoke all on function public.catalog_customer_upsert(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.catalog_customer_upsert(jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0049_customer_push.sql #######
+-- 0049_customer_push.sql — Phase 3A POS -> e-store customer profile push (no passwords/auth)
+create or replace function public.enqueue_customer_change()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store uuid; v_type text; v_payload jsonb;
+begin
+  if coalesce(current_setting('app.catalog_sync', true), '') = '1' then return coalesce(NEW, OLD); end if;
+  if TG_OP = 'DELETE' then
+    select store_customer_id into v_store from channel_customer_map where pos_customer_id = OLD.id limit 1;
+    if v_store is null then return OLD; end if;
+    insert into channel_sync_outbox(event_type, payload)
+    values ('customer_push', jsonb_build_object('type','customer_delete','store_customer_id',v_store,'pos_customer_id',OLD.id));
+    return OLD;
+  end if;
+  if TG_OP = 'INSERT' then
+    if not exists (select 1 from channel_customer_map where pos_customer_id = NEW.id) then
+      insert into channel_customer_map(store_customer_id, pos_customer_id, phone_normalized, email_normalized)
+      values (NEW.id, NEW.id, public.norm_phone(NEW.phone), nullif(lower(coalesce(NEW.email,'')),''))
+      on conflict do nothing;
+    end if;
+  end if;
+  select store_customer_id into v_store from channel_customer_map where pos_customer_id = NEW.id limit 1;
+  if v_store is null then return NEW; end if;
+  v_type := case when NEW.deleted_at is not null or coalesce(NEW.active,1) = 0 then 'customer_delete' else 'customer_upsert' end;
+  v_payload := jsonb_build_object(
+    'type', v_type, 'store_customer_id', v_store, 'pos_customer_id', NEW.id,
+    'name', NEW.name, 'phone', NEW.phone, 'email', NEW.email, 'address', NEW.address,
+    'active', NEW.active, 'deleted_at', NEW.deleted_at, 'updated_at', NEW.updated_at
+  );
+  insert into channel_sync_outbox(event_type, payload) values ('customer_push', v_payload);
+  return NEW;
+end; $$;
+
+drop trigger if exists trg_customer_sync_push on public.customers;
+create trigger trg_customer_sync_push after insert or update or delete on public.customers
+  for each row execute function public.enqueue_customer_change();
+
+create or replace function public.channel_customer_outbox_batch(p_limit integer default 50)
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  with pending as (
+    select id, event_type, payload from public.channel_sync_outbox
+     where status = 'pending' and event_type = 'customer_push'
+     order by created_at limit greatest(1, least(coalesce(p_limit, 50), 200))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('outbox_id', p.id, 'event_type', p.event_type, 'payload', p.payload)), '[]'::jsonb)
+  from pending p;
+$$;
+revoke all on function public.channel_customer_outbox_batch(integer) from public, anon, authenticated;
+grant execute on function public.channel_customer_outbox_batch(integer) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0050_credit_ledger_sync.sql #######
+-- 0050_credit_ledger_sync.sql — Phase 3B e-store order credit/payment/refund events -> POS customer_ledger (central)
+create or replace function public.online_customer_credit_event(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store uuid := nullif(p->>'store_customer_id','')::uuid;
+  v_pos uuid;
+  v_sale uuid;
+  v_op uuid;
+  v_amount numeric := coalesce((p->>'amount')::numeric, 0);
+  v_type text := coalesce(nullif(p->>'ledger_type',''), 'sale');
+  v_result jsonb;
+begin
+  if v_store is null or op is null then raise exception 'store_customer_id/operation_id required' using errcode='22023'; end if;
+  perform set_config('app.catalog_sync','1',true);
+  v_op := md5(op::text || ':credit')::uuid;
+  if exists (select 1 from customer_ledger where operation_id = v_op) then
+    return jsonb_build_object('ok',true,'idempotent',true);
+  end if;
+  select pos_customer_id into v_pos from channel_customer_map where store_customer_id = v_store limit 1;
+  if v_pos is null then raise exception 'customer_mapping_missing: %', v_store using errcode='P0001'; end if;
+  select pos_sale_id into v_sale from channel_order_map where store_order_id = nullif(p->>'store_order_id','')::uuid limit 1;
+  insert into customer_ledger(id, operation_id, customer_id, type, amount, sale_id, payment_mode, notes, device_id, user_id, created_at)
+  values (gen_random_uuid(), v_op, v_pos, v_type, v_amount, v_sale,
+    coalesce(nullif(p->>'payment_mode',''),'online'), nullif(p->>'notes',''), 'estore', 'estore',
+    coalesce(nullif(p->>'created_at','')::timestamptz, now()));
+  update customers c set current_balance = coalesce((
+    select sum(l.amount) from customer_ledger l where l.customer_id = v_pos
+  ), 0), updated_at = now() where c.id = v_pos;
+  v_result := jsonb_build_object('ok',true,'pos_customer_id',v_pos,'amount',v_amount,'type',v_type);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'credit_event',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+revoke all on function public.online_customer_credit_event(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.online_customer_credit_event(jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0051_discount_sync.sql #######
+-- 0051_discount_sync.sql — Phase 3C POS central discounts/coupons mapping + sync RPCs/outbox
+alter table public.discounts add column if not exists code text;
+alter table public.discounts add column if not exists min_cart_amount numeric;
+alter table public.discounts add column if not exists usage_limit integer;
+alter table public.discounts add column if not exists used_count integer not null default 0;
+alter table public.discounts add column if not exists per_customer_limit integer;
+alter table public.discounts add column if not exists stackable integer not null default 0;
+alter table public.discounts add column if not exists channels text not null default 'pos,online';
+alter table public.discounts add column if not exists deleted_at timestamptz;
+create index if not exists idx_discounts_code on public.discounts(lower(code));
+create index if not exists idx_discounts_code_active on public.discounts(code, active, deleted_at);
+
+create table if not exists public.channel_discount_map (
+  id uuid primary key default gen_random_uuid(),
+  store_coupon_id uuid not null unique,
+  pos_discount_id uuid not null unique,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.channel_discount_map enable row level security;
+revoke all on table public.channel_discount_map from public, anon, authenticated;
+grant all on table public.channel_discount_map to service_role;
+
+create or replace function public.catalog_discount_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sid uuid := nullif(p->>'store_coupon_id','')::uuid;
+  pid uuid;
+  del boolean := coalesce(p->>'action','upsert') = 'delete';
+  v_code text := upper(nullif(btrim(coalesce(p->>'code','')), ''));
+  v_type text := case when lower(coalesce(p->>'discount_type', p->>'type','percentage')) in ('fixed','flat') then 'fixed' else 'percentage' end;
+  v_val numeric := coalesce((p->>'value')::numeric, 0);
+  v_min numeric := coalesce((p->>'min_cart_amount')::numeric, 0);
+  v_active integer := case when (p->>'active') in ('false','0') then 0 else 1 end;
+  v_existing uuid;
+  v_result jsonb;
+begin
+  if sid is null or op is null then raise exception 'store_coupon_id/operation_id required' using errcode='22023'; end if;
+  perform set_config('app.catalog_sync','1',true);
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+  select pos_discount_id into pid from channel_discount_map where store_coupon_id = sid limit 1;
+  if del then
+    if pid is not null then update discounts set active = 0, deleted_at = now(), updated_at = now() where id = pid; end if;
+    v_result := jsonb_build_object('ok',true,'pos_discount_id',pid);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'discount_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+  if v_code is null then raise exception 'code required' using errcode='22023'; end if;
+  if pid is null then
+    select id into v_existing from discounts where upper(code) = v_code and (deleted_at is null) limit 1;
+    if v_existing is not null then
+      raise exception 'coupon_code_conflict: code % already belongs to another discount', v_code using errcode='23505';
+    end if;
+    pid := gen_random_uuid();
+    insert into channel_discount_map(store_coupon_id, pos_discount_id) values (sid, pid);
+    insert into discounts(id, operation_id, name, description, type, value, conditions, min_amount, min_cart_amount, code, active, channels, created_at, updated_at)
+    values (pid, op, coalesce(nullif(p->>'name',''), v_code), coalesce(p->>'description',''), v_type, v_val, '[]', v_min, v_min, v_code, v_active, 'pos,online', now(), now());
+  else
+    update discounts set code = v_code, type = v_type, value = v_val, min_amount = v_min, min_cart_amount = v_min,
+      description = coalesce(p->>'description', description), active = v_active, deleted_at = null, updated_at = now() where id = pid;
+  end if;
+  v_result := jsonb_build_object('ok',true,'pos_discount_id',pid);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'discount_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+revoke all on function public.catalog_discount_upsert(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.catalog_discount_upsert(jsonb, uuid) to service_role;
+
+create or replace function public.enqueue_discount_change()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_store uuid; v_type text; v_payload jsonb;
+begin
+  if coalesce(current_setting('app.catalog_sync', true), '') = '1' then return coalesce(NEW, OLD); end if;
+  if TG_OP = 'DELETE' then
+    select store_coupon_id into v_store from channel_discount_map where pos_discount_id = OLD.id limit 1;
+    if v_store is null then return OLD; end if;
+    insert into channel_sync_outbox(event_type, payload)
+    values ('discount_delete', jsonb_build_object('type','discount_delete','store_coupon_id',v_store,'pos_discount_id',OLD.id));
+    return OLD;
+  end if;
+  if TG_OP = 'INSERT' and not exists (select 1 from channel_discount_map where pos_discount_id = NEW.id) then
+    insert into channel_discount_map(store_coupon_id, pos_discount_id) values (NEW.id, NEW.id) on conflict do nothing;
+  end if;
+  select store_coupon_id into v_store from channel_discount_map where pos_discount_id = NEW.id limit 1;
+  if v_store is null then return NEW; end if;
+  v_type := case when NEW.deleted_at is not null or coalesce(NEW.active,1) = 0 then 'discount_delete' else 'discount_upsert' end;
+  v_payload := jsonb_build_object('type', v_type, 'store_coupon_id', v_store, 'pos_discount_id', NEW.id,
+    'code', NEW.code, 'name', NEW.name, 'description', NEW.description,
+    'discount_type', NEW.type, 'value', NEW.value, 'min_cart_amount', coalesce(NEW.min_cart_amount, NEW.min_amount, 0),
+    'active', NEW.active, 'usage_limit', NEW.usage_limit, 'used_count', NEW.used_count, 'updated_at', NEW.updated_at);
+  insert into channel_sync_outbox(event_type, payload) values ('discount_push', v_payload);
+  return NEW;
+end; $$;
+drop trigger if exists trg_discount_sync_push on public.discounts;
+create trigger trg_discount_sync_push after insert or update or delete on public.discounts
+  for each row execute function public.enqueue_discount_change();
+
+create or replace function public.channel_discount_outbox_batch(p_limit integer default 50)
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  with pending as (
+    select id, event_type, payload from public.channel_sync_outbox
+     where status = 'pending' and event_type = 'discount_push'
+     order by created_at limit greatest(1, least(coalesce(p_limit, 50), 200))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('outbox_id', p.id, 'event_type', p.event_type, 'payload', p.payload)), '[]'::jsonb)
+  from pending p;
+$$;
+revoke all on function public.channel_discount_outbox_batch(integer) from public, anon, authenticated;
+grant execute on function public.channel_discount_outbox_batch(integer) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0052_discount_usage.sql #######
+-- 0052_discount_usage.sql — Phase 3C central coupon validation + usage counters (idempotent)
+create or replace function public.catalog_discount_consume(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store uuid := nullif(p->>'store_coupon_id','')::uuid;
+  v_code text := upper(nullif(btrim(coalesce(p->>'code','')), ''));
+  v_subtotal numeric := coalesce((p->>'subtotal')::numeric, 0);
+  v_discount record;
+  v_result jsonb;
+begin
+  if op is null then raise exception 'operation_id required' using errcode='22023'; end if;
+  perform set_config('app.catalog_sync','1',true);
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+
+  select d.* into v_discount from public.discounts d
+   left join public.channel_discount_map m on m.pos_discount_id = d.id
+   where (v_store is not null and m.store_coupon_id = v_store)
+      or (v_code is not null and upper(d.code) = v_code)
+   order by (d.deleted_at is null) desc limit 1
+   for update of d;
+
+  if v_discount.id is null then
+    return jsonb_build_object('ok', false, 'error', 'coupon_not_found');
+  end if;
+  if coalesce(v_discount.active,0) <> 1 or v_discount.deleted_at is not null then
+    return jsonb_build_object('ok', false, 'error', 'coupon_inactive');
+  end if;
+  if v_discount.valid_to is not null and v_discount.valid_to <> '' and (v_discount.valid_to)::timestamptz < now() then
+    return jsonb_build_object('ok', false, 'error', 'coupon_expired');
+  end if;
+  if v_discount.min_cart_amount is not null and v_subtotal > 0 and v_subtotal < v_discount.min_cart_amount then
+    return jsonb_build_object('ok', false, 'error', 'min_cart_not_met');
+  end if;
+  if v_discount.usage_limit is not null and coalesce(v_discount.used_count,0) >= v_discount.usage_limit then
+    return jsonb_build_object('ok', false, 'error', 'usage_limit_reached');
+  end if;
+
+  update public.discounts set used_count = coalesce(used_count,0) + 1, updated_at = now() where id = v_discount.id;
+  v_result := jsonb_build_object('ok', true, 'pos_discount_id', v_discount.id, 'code', v_discount.code,
+    'type', v_discount.type, 'value', v_discount.value, 'used_count', coalesce(v_discount.used_count,0) + 1);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'discount_consume',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+
+create or replace function public.catalog_discount_release(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_store uuid := nullif(p->>'store_coupon_id','')::uuid;
+  v_code text := upper(nullif(btrim(coalesce(p->>'code','')), ''));
+  v_id uuid;
+  v_result jsonb;
+begin
+  if op is null then raise exception 'operation_id required' using errcode='22023'; end if;
+  perform set_config('app.catalog_sync','1',true);
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+  select d.id into v_id from public.discounts d
+   left join public.channel_discount_map m on m.pos_discount_id = d.id
+   where (v_store is not null and m.store_coupon_id = v_store)
+      or (v_code is not null and upper(d.code) = v_code)
+   limit 1;
+  if v_id is null then return jsonb_build_object('ok', true, 'released', false); end if;
+  update public.discounts set used_count = greatest(coalesce(used_count,0) - 1, 0), updated_at = now() where id = v_id;
+  v_result := jsonb_build_object('ok', true, 'pos_discount_id', v_id, 'released', true);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'discount_release',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+revoke all on function public.catalog_discount_consume(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.catalog_discount_release(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.catalog_discount_consume(jsonb, uuid) to service_role;
+grant execute on function public.catalog_discount_release(jsonb, uuid) to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0053_reconciliation.sql #######
+-- 0053_reconciliation.sql — Phase 4C health expansion + ledger-only repair + outbox replay
+create or replace function public.channel_sync_health()
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'products_total', (select count(*) from public.products where deleted_at is null),
+    'products_mapped', (select count(distinct pos_product_id) from public.channel_catalog_map where store_variant_id is null),
+    'variants_total', (select count(*) from public.product_variants where deleted_at is null),
+    'variants_mapped', (select count(distinct pos_variant_id) from public.channel_catalog_map where store_variant_id is not null),
+    'categories_total', (select count(*) from public.categories where deleted_at is null),
+    'categories_mapped', (select count(*) from public.channel_category_map),
+    'customers_total', (select count(*) from public.customers where deleted_at is null),
+    'customers_mapped', (select count(*) from public.channel_customer_map),
+    'orders_mapped', (select count(*) from public.channel_order_map),
+    'discounts_total', (select count(*) from public.discounts where deleted_at is null),
+    'discounts_mapped', (select count(*) from public.channel_discount_map),
+    'stock_cache_mismatch', (
+      select count(*) from public.products p
+       where p.stock <> coalesce((select sum(l.quantity) from public.inventory_ledger l where l.product_id::text = p.id::text), 0)
+    ),
+    'variant_cache_mismatch', (
+      select count(*) from public.product_variants v
+       where v.stock <> coalesce((select sum(l.quantity) from public.inventory_ledger l
+                                   where l.product_id::text = v.product_id::text and l.variant_id::text = v.id::text), 0)
+    ),
+    'outbox_pending', (select count(*) from public.channel_sync_outbox where status = 'pending'),
+    'outbox_failed', (select count(*) from public.channel_sync_outbox where status = 'failed'),
+    'outbox_by_type', coalesce((
+      select jsonb_object_agg(event_type, cnt) from (
+        select event_type, count(*) as cnt from public.channel_sync_outbox where status in ('pending','failed') group by event_type
+      ) t
+    ), '{}'::jsonb),
+    'last_outbox_sent_at', (select max(processed_at) from public.channel_sync_outbox where status = 'sent')
+  );
+$$;
+
+-- Staff-readable health wrapper (authenticated staff only; counts only, no PII/secrets).
+create or replace function public.channel_sync_health_staff()
+returns jsonb language sql security definer set search_path = public, pg_temp as $$
+  select public.channel_sync_health();
+$$;
+
+-- Replay failed/pending outbox events (service_role/cron or staff RPC wrapper).
+create or replace function public.channel_sync_outbox_replay(p_id uuid default null, p_status text default 'failed')
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_count int;
+begin
+  if p_id is not null then
+    update public.channel_sync_outbox set status = 'pending', attempts = 0, last_error = null
+      where id = p_id and status in ('failed','pending');
+    get diagnostics v_count = row_count;
+  else
+    update public.channel_sync_outbox set status = 'pending', attempts = 0, last_error = null
+      where status = coalesce(p_status, 'failed');
+    get diagnostics v_count = row_count;
+  end if;
+  return jsonb_build_object('ok', true, 'replayed', v_count);
+end; $$;
+
+-- Repair stock caches strictly from ledger sums (never direct edits).
+create or replace function public.channel_sync_reconcile_stock()
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_products int; v_variants int;
+begin
+  perform set_config('app.catalog_sync','1',true);
+  perform set_config('app.order_sync','1',true);
+  update public.products p set stock = coalesce((
+    select sum(l.quantity) from public.inventory_ledger l where l.product_id::text = p.id::text
+  ), 0), updated_at = now()
+  where p.stock <> coalesce((select sum(l.quantity) from public.inventory_ledger l where l.product_id::text = p.id::text), 0);
+  get diagnostics v_products = row_count;
+  update public.product_variants v set stock = coalesce((
+    select sum(l.quantity) from public.inventory_ledger l
+     where l.product_id::text = v.product_id::text and l.variant_id::text = v.id::text
+  ), 0), updated_at = now()
+  where v.stock <> coalesce((select sum(l.quantity) from public.inventory_ledger l
+     where l.product_id::text = v.product_id::text and l.variant_id::text = v.id::text), 0);
+  get diagnostics v_variants = row_count;
+  return jsonb_build_object('ok', true, 'products_repaired', v_products, 'variants_repaired', v_variants);
+end; $$;
+
+revoke all on function public.channel_sync_health_staff() from public, anon, authenticated;
+revoke all on function public.channel_sync_outbox_replay(uuid, text) from public, anon, authenticated;
+revoke all on function public.channel_sync_reconcile_stock() from public, anon, authenticated;
+grant execute on function public.channel_sync_health_staff() to authenticated;
+grant execute on function public.channel_sync_outbox_replay(uuid, text) to service_role;
+grant execute on function public.channel_sync_reconcile_stock() to service_role;
+
+
+-- ####### SOURCE: supabase/migrations/0054_security_ttl.sql #######
+-- 0054_security_ttl.sql — Phase 5A/5B reservation TTL config + admin role-gating of sync config/health
+alter table public.channel_sync_config add column if not exists order_ttl_hours integer not null default 24;
+
+create or replace function public.pos_staff_role()
+returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select su.role from public.staff_users su
+   where su.is_active = 1
+     and su.id::text = substring(coalesce(auth.jwt()->>'email','') from '^staff-([0-9a-fA-F-]+)@staff\.zpos\.local$')
+   limit 1;
+$$;
+
+create or replace function public.pos_require_admin()
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if lower(coalesce(public.pos_staff_role(),'')) <> 'admin' then
+    raise exception 'admin role required' using errcode='42501';
+  end if;
+end; $$;
+
+create or replace function public.get_channel_sync_config()
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public.pos_require_admin();
+  return (
+    select jsonb_build_object(
+      'estore_url', estore_url, 'estore_secret', estore_secret, 'pos_sync_secret', pos_sync_secret,
+      'enabled', enabled, 'order_ttl_hours', order_ttl_hours, 'updated_at', updated_at
+    ) from public.channel_sync_config where id = 1
+  );
+end; $$;
+
+create or replace function public.set_channel_sync_config(
+  p_estore_url text, p_estore_secret text, p_pos_sync_secret text, p_enabled boolean
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public.pos_require_admin();
+  insert into public.channel_sync_config (id, estore_url, estore_secret, pos_sync_secret, enabled, updated_at)
+  values (1, nullif(p_estore_url, ''), nullif(p_estore_secret, ''), nullif(p_pos_sync_secret, ''), coalesce(p_enabled, false), now())
+  on conflict (id) do update set
+    estore_url = excluded.estore_url, estore_secret = excluded.estore_secret,
+    pos_sync_secret = excluded.pos_sync_secret, enabled = excluded.enabled, updated_at = now();
+  return public.get_channel_sync_config();
+end; $$;
+
+create or replace function public.set_channel_sync_order_ttl(p_hours integer)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public.pos_require_admin();
+  update public.channel_sync_config set order_ttl_hours = greatest(1, least(coalesce(p_hours, 24), 720)), updated_at = now() where id = 1;
+  return public.get_channel_sync_config();
+end; $$;
+
+create or replace function public.channel_sync_health_staff()
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public.pos_require_admin();
+  return public.channel_sync_health();
+end; $$;
+
+create or replace function public.channel_sync_outbox_replay_staff(p_id uuid default null)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public.pos_require_admin();
+  return public.channel_sync_outbox_replay(p_id, 'failed');
+end; $$;
+
+revoke all on function public.pos_require_admin() from public, anon, authenticated;
+grant execute on function public.set_channel_sync_order_ttl(integer) to authenticated;
+grant execute on function public.channel_sync_outbox_replay_staff(uuid) to authenticated;
+
+
+-- ####### SOURCE: supabase/migrations/0055_security_audit.sql #######
+-- 0055_security_audit.sql — Phase 5B audit trail for sync config changes (secrets never logged)
+create or replace function public.set_channel_sync_config(
+  p_estore_url text, p_estore_secret text, p_pos_sync_secret text, p_enabled boolean
+) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public.pos_require_admin();
+  insert into public.channel_sync_config (id, estore_url, estore_secret, pos_sync_secret, enabled, updated_at)
+  values (1, nullif(p_estore_url, ''), nullif(p_estore_secret, ''), nullif(p_pos_sync_secret, ''), coalesce(p_enabled, false), now())
+  on conflict (id) do update set
+    estore_url = excluded.estore_url, estore_secret = excluded.estore_secret,
+    pos_sync_secret = excluded.pos_sync_secret, enabled = excluded.enabled, updated_at = now();
+  insert into public.audit_logs(id, operation_id, action, entity_type, details, created_at)
+  values (gen_random_uuid(), gen_random_uuid(), 'sync_config_update', 'channel_sync_config',
+    jsonb_build_object('enabled', coalesce(p_enabled,false), 'estore_url_set', nullif(p_estore_url,'') is not null,
+      'estore_secret_rotated', nullif(p_estore_secret,'') is not null,
+      'pos_secret_rotated', nullif(p_pos_sync_secret,'') is not null)::text, now());
+  return public.get_channel_sync_config();
+end; $$;
+
+create or replace function public.set_channel_sync_order_ttl(p_hours integer)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public.pos_require_admin();
+  update public.channel_sync_config set order_ttl_hours = greatest(1, least(coalesce(p_hours, 24), 720)), updated_at = now() where id = 1;
+  insert into public.audit_logs(id, operation_id, action, entity_type, details, created_at)
+  values (gen_random_uuid(), gen_random_uuid(), 'sync_ttl_update', 'channel_sync_config',
+    jsonb_build_object('order_ttl_hours', greatest(1, least(coalesce(p_hours,24),720)))::text, now());
+  return public.get_channel_sync_config();
+end; $$;
+
+create or replace function public.channel_sync_outbox_replay_staff(p_id uuid default null)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_res jsonb;
+begin
+  perform public.pos_require_admin();
+  v_res := public.channel_sync_outbox_replay(p_id, 'failed');
+  insert into public.audit_logs(id, operation_id, action, entity_type, details, created_at)
+  values (gen_random_uuid(), gen_random_uuid(), 'sync_outbox_replay', 'channel_sync_outbox',
+    jsonb_build_object('outbox_id', p_id, 'result', v_res)::text, now());
+  return v_res;
+end; $$;
+
+
+-- ####### SOURCE: supabase/migrations/0056_customer_addresses_sync.sql #######
+-- 0056_customer_addresses_sync.sql — Phase 3A structured customer addresses from e-store orders
+create or replace function public.catalog_customer_upsert(p jsonb, op uuid)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  sid uuid := nullif(p->>'store_customer_id','')::uuid;
+  pid uuid; del boolean := coalesce(p->>'action','upsert') = 'delete';
+  nm text := nullif(btrim(coalesce(p->>'name','')), '');
+  ph text := nullif(btrim(coalesce(p->>'phone','')), '');
+  nph text := public.norm_phone(ph);
+  em text := nullif(lower(btrim(coalesce(p->>'email',''))), '');
+  ad text := nullif(btrim(coalesce(p->>'address','')), '');
+  v_addr jsonb; v_idx int := 0; v_result jsonb;
+begin
+  if sid is null or op is null then raise exception 'store_customer_id/operation_id required' using errcode='22023'; end if;
+  perform set_config('app.catalog_sync','1',true);
+  select result into v_result from catalog_operation_log where operation_id = op;
+  if v_result is not null then return v_result; end if;
+  select pos_customer_id into pid from channel_customer_map where store_customer_id = sid limit 1;
+  if del then
+    if pid is not null then update customers set active = 0, deleted_at = now(), updated_at = now() where id = pid; end if;
+    v_result := jsonb_build_object('ok',true,'pos_customer_id',pid);
+    insert into catalog_operation_log(operation_id,event_type,result) values (op,'customer_delete',v_result) on conflict do nothing;
+    return v_result;
+  end if;
+  if nm is null then raise exception 'name required' using errcode='22023'; end if;
+  if pid is null then
+    select c.id into pid from customers c where c.deleted_at is null and (
+      (nph is not null and public.norm_phone(c.phone) = nph) or (em is not null and lower(c.email) = em)
+    ) order by created_at limit 1;
+  end if;
+  if pid is null then
+    pid := gen_random_uuid();
+    insert into customers(id, operation_id, name, phone, email, address, credit_limit, current_balance, active, created_at, updated_at)
+    values (pid, op, nm, ph, em, ad, 0, 0, 1, now(), now());
+  else
+    update customers set name = coalesce(nm, name), phone = coalesce(ph, phone), email = coalesce(em, email),
+      address = coalesce(ad, address), active = 1, deleted_at = null, updated_at = now() where id = pid;
+  end if;
+  insert into channel_customer_map(store_customer_id, pos_customer_id, phone_normalized, email_normalized)
+  values (sid, pid, nph, em)
+  on conflict (store_customer_id) do update set pos_customer_id = excluded.pos_customer_id,
+    phone_normalized = excluded.phone_normalized, email_normalized = excluded.email_normalized, updated_at = now();
+
+  if jsonb_typeof(coalesce(p->'addresses','[]'::jsonb)) = 'array' then
+    for v_addr in select value from jsonb_array_elements(p->'addresses') loop
+      v_idx := v_idx + 1;
+      insert into customer_addresses(id, operation_id, customer_id, label, full_name, phone, email, address_line1, address_line2, area, city, state, postal_code, country, landmark, latitude, longitude, is_default, created_at, updated_at)
+      values (gen_random_uuid(), md5(op::text || ':addr:' || v_idx::text)::uuid, pid,
+        nullif(v_addr->>'label',''), coalesce(nullif(v_addr->>'full_name',''), nm), coalesce(nullif(v_addr->>'phone',''), ph),
+        coalesce(nullif(v_addr->>'email',''), em), v_addr->>'address_line1', v_addr->>'address_line2', v_addr->>'area',
+        v_addr->>'city', v_addr->>'state', v_addr->>'postal_code', coalesce(nullif(v_addr->>'country',''),'Pakistan'),
+        v_addr->>'landmark', nullif(v_addr->>'latitude','')::numeric, nullif(v_addr->>'longitude','')::numeric,
+        coalesce((v_addr->>'is_default')::boolean, v_idx = 1), now(), now())
+      on conflict (operation_id) do update set full_name = excluded.full_name, phone = excluded.phone,
+        address_line1 = excluded.address_line1, address_line2 = excluded.address_line2, city = excluded.city,
+        postal_code = excluded.postal_code, updated_at = now();
+    end loop;
+  end if;
+  v_result := jsonb_build_object('ok',true,'pos_customer_id',pid);
+  insert into catalog_operation_log(operation_id,event_type,result) values (op,'customer_upsert',v_result) on conflict do nothing;
+  return v_result;
+end; $$;
+revoke all on function public.catalog_customer_upsert(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.catalog_customer_upsert(jsonb, uuid) to service_role;

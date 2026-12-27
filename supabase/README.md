@@ -95,3 +95,5 @@ then run `node scripts/supabase-migrate.mjs` to apply the auth hardening config 
   `refunded_by_id`, `performed_by_id`, `cashier_id`, `purchase_records.reference_id`) and the
   `sales.deleted_at` soft-delete tombstone; `apply_bundle` accepts them automatically through
   its `jsonb_populate_record` insert path.
+
+- Migration 0056 (`0043_catalog_sync_complete.sql`) completes catalog sync: idempotency log, SKU conflict guards, category/preset/image RPCs, auto-mapping triggers, catalog outbox batch, shared catalog columns.

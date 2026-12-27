@@ -36,6 +36,12 @@ interface UseCheckoutPaymentProps {
   onComplete: (sale: Sale) => void;
   setShowReceipt: (v: boolean) => void;
   setCompletedSale: (v: Sale | null) => void;
+  orderType?: 'counter' | 'takeaway' | 'delivery' | 'pickup';
+  deliveryAddress?: string;
+  customerNotes?: string;
+  courierName?: string;
+  trackingNumber?: string;
+  staffNotes?: string;
 }
 
 export function useCheckoutPayment({
@@ -66,6 +72,12 @@ export function useCheckoutPayment({
   onComplete,
   setShowReceipt,
   setCompletedSale,
+  orderType,
+  deliveryAddress,
+  customerNotes,
+  courierName,
+  trackingNumber,
+  staffNotes,
 }: UseCheckoutPaymentProps) {
   const editNewIdRef = useRef<{ oldId: string; newId: string } | null>(null);
   
@@ -230,11 +242,15 @@ export function useCheckoutPayment({
         saleType: (editingSale?.saleType as any) || saleType,
         saleDate: new Date().toLocaleDateString('en-CA'),
         extraCharges: extraCharges.filter(c => parseFloat(c.amount) > 0),
-        deliveryFee: editingSale?.deliveryFee ?? undefined,
-        deliveryAddress: editingSale?.deliveryAddress || undefined,
+        deliveryFee: editingSale?.deliveryFee ?? (Number(extraCharges.find(c => c.name === 'DC')?.amount) || undefined),
+        deliveryAddress: deliveryAddress || editingSale?.deliveryAddress || undefined,
         deliveryLocationLat: editingSale?.deliveryLocationLat || undefined,
         deliveryLocationLng: editingSale?.deliveryLocationLng || undefined,
-        customerNotes: editingSale?.customerNotes || undefined,
+        customerNotes: customerNotes || editingSale?.customerNotes || undefined,
+        orderType: orderType || editingSale?.orderType || (deliveryAddress ? 'delivery' : 'counter'),
+        courierName: courierName || editingSale?.courierName || undefined,
+        trackingNumber: trackingNumber || editingSale?.trackingNumber || undefined,
+        staffNotes: staffNotes || editingSale?.staffNotes || undefined,
       };
 
       let savedSale;

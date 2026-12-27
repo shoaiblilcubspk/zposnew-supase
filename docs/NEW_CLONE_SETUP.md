@@ -175,8 +175,9 @@ is persisted and auto-refreshed for cloud push/pull/storage.
 ## 8. Verification checklist (prove the clone works)
 - [ ] `node scripts/supabase-migrate.mjs --status` → all migrations `[x]`.
 - [ ] Migrations applied count includes `0031_supabase_auth_strict_rls.sql`,
-      `0032_server_authoritative_stock_recompute.sql` and
-      `0033_actor_trace_and_sale_soft_delete.sql`.
+      `0032_server_authoritative_stock_recompute.sql`,
+      `0033_actor_trace_and_sale_soft_delete.sql` and
+      `0056_customer_addresses_sync.sql`.
 - [ ] `sales.deleted_at` + actor-id columns exist; deleting a bill soft-deletes it and
       ledger/audit rows carry the logged-in staff name + id.
 - [ ] App boots; login `admin/admin` works (fresh device triggers `staff-auth` + pull).

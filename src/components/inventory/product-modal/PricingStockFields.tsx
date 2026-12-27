@@ -38,6 +38,19 @@ export function PricingStockFields(props: ProductFormFieldsProps) {
               className="w-full h-8 px-2.5 bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] text-neutral-900 dark:text-white text-[13px] font-mono tabular-nums rounded focus:border-primary focus:outline-none transition-colors"
             />
           </div>
+          <div>
+            <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
+              Compare Price (Original)
+            </label>
+            <input
+              type="text"
+              name="comparePrice"
+              value={formData.comparePrice}
+              onChange={onFieldChange}
+              placeholder="0.00"
+              className="w-full h-8 px-2.5 bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] text-neutral-900 dark:text-white text-[13px] font-mono tabular-nums rounded focus:border-primary focus:outline-none transition-colors"
+            />
+          </div>
         </div>
 
         <div className="space-y-4">

@@ -29,6 +29,46 @@ export function StoreSyncConnection() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [health, setHealth] = useState<Record<string, unknown> | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
+  const [healthMsg, setHealthMsg] = useState<string | null>(null);
+
+  const loadHealth = async () => {
+    setHealthBusy(true);
+    try {
+      const { data, error } = await getSupabase().rpc('channel_sync_health_staff');
+      if (error) throw error;
+      setHealth((data as Record<string, unknown>) || null);
+    } catch (e) {
+      setHealthMsg(e instanceof Error ? e.message : 'Health fetch failed');
+    } finally { setHealthBusy(false); }
+  };
+
+  const replayOutbox = async () => {
+    setHealthBusy(true); setHealthMsg(null);
+    try {
+      const { data, error } = await getSupabase().rpc('channel_sync_outbox_replay_staff', { p_id: null });
+      if (error) throw error;
+      setHealthMsg(`Replayed ${String((data as { replayed?: number } | null)?.replayed ?? 0)} failed events`);
+      await loadHealth();
+    } catch (e) {
+      setHealthMsg(e instanceof Error ? e.message : 'Replay failed');
+    } finally { setHealthBusy(false); }
+  };
+
+  const runPush = async () => {
+    setHealthBusy(true); setHealthMsg(null);
+    try {
+      const { error } = await getSupabase().functions.invoke('store-sync-push', { method: 'POST' });
+      if (error) throw error;
+      setHealthMsg('Push worker ran');
+      await loadHealth();
+    } catch (e) {
+      setHealthMsg(e instanceof Error ? e.message : 'Push failed');
+    } finally { setHealthBusy(false); }
+  };
+
+  useEffect(() => { void loadHealth(); }, []);
 
   const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || '';
   const posSyncUrl = supabaseUrl ? `${supabaseUrl.replace(/\/$/, '')}/functions/v1/store-sync` : '';
@@ -191,6 +231,37 @@ export function StoreSyncConnection() {
           placeholder="Store sync secret"
           className="h-7 w-full rounded border border-white/[0.12] bg-black/20 px-2 font-mono text-[11px] outline-none"
         />
+      </div>
+
+      <div className="mb-2 rounded border border-white/[0.06] p-2.5">
+        <div className="mb-1.5 flex items-center justify-between font-medium">
+          <span>Sync health</span>
+          <div className="flex gap-1.5">
+            <button type="button" onClick={() => void loadHealth()} disabled={healthBusy}
+              className="click-respond cursor-pointer rounded border border-white/[0.12] px-2 py-1 text-[11px] hover:bg-white/[0.06] disabled:opacity-50">
+              {healthBusy ? '…' : 'Refresh'}
+            </button>
+            <button type="button" onClick={() => void runPush()} disabled={healthBusy}
+              className="click-respond cursor-pointer rounded border border-white/[0.12] px-2 py-1 text-[11px] hover:bg-white/[0.06] disabled:opacity-50">
+              Run sync now
+            </button>
+            <button type="button" onClick={() => void replayOutbox()} disabled={healthBusy}
+              className="click-respond cursor-pointer rounded border border-white/[0.12] px-2 py-1 text-[11px] hover:bg-white/[0.06] disabled:opacity-50">
+              Replay failed
+            </button>
+          </div>
+        </div>
+        {health && (
+          <div className="grid grid-cols-2 gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
+            <div>Pending: <b>{String(health.outbox_pending ?? 0)}</b></div>
+            <div>Failed: <b>{String(health.outbox_failed ?? 0)}</b></div>
+            <div>Products mapped: <b>{String(health.products_mapped ?? 0)}/{String(health.products_total ?? 0)}</b></div>
+            <div>Variants mapped: <b>{String(health.variants_mapped ?? 0)}/{String(health.variants_total ?? 0)}</b></div>
+            <div>Stock mismatch: <b>{String(health.stock_cache_mismatch ?? 0)}</b></div>
+            <div>Variant mismatch: <b>{String(health.variant_cache_mismatch ?? 0)}</b></div>
+          </div>
+        )}
+        {healthMsg && <div className="mt-1 text-[11px] text-neutral-500">{healthMsg}</div>}
       </div>
 
       {message && (

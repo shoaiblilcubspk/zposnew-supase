@@ -16,6 +16,10 @@ export type ProductFormData = {
   category: string;
   supplier: string;
   description: string;
+  shortDescription: string;
+  comparePrice: string;
+  tags: string;
+  storeSlug: string;
   taxable: boolean;
   active: boolean;
   trackInventory: boolean;
@@ -45,6 +49,10 @@ export function useProductForm(product: Product | null) {
     category: '',
     supplier: '',
     description: '',
+    shortDescription: '',
+    comparePrice: '',
+    tags: '',
+    storeSlug: '',
     taxable: true,
     active: true,
     trackInventory: true,
@@ -75,6 +83,10 @@ export function useProductForm(product: Product | null) {
         category: product.category || '',
         supplier: product.supplier || '',
         description: product.description || '',
+        shortDescription: product.shortDescription || '',
+        comparePrice: product.comparePrice != null ? String(product.comparePrice) : '',
+        tags: (product.tags || []).join(', '),
+        storeSlug: product.storeSlug || '',
         taxable: product.taxable ?? true,
         active: product.active ?? true,
         trackInventory: product.trackInventory ?? true,
@@ -102,6 +114,10 @@ export function useProductForm(product: Product | null) {
         category: '',
         supplier: '',
         description: '',
+        shortDescription: '',
+        comparePrice: '',
+        tags: '',
+        storeSlug: '',
         taxable: true,
         active: true,
         trackInventory: true,

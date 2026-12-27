@@ -75,6 +75,9 @@ export async function commitLocalSale(
       unitCost: prodCost,
       discount,
       totalPrice: subtotal,
+      sku: item.product?.sku || item.sku || null,
+      variantLabel: item.variantLabel || item.selectedVariantLabel || null,
+      imageUrl: item.product?.image || null,
     };
   });
 
@@ -112,6 +115,25 @@ export async function commitLocalSale(
       sale_type: sale.saleType || 'retail',
       notes: sale.notes || null,
       sold_at: nowIso,
+      channel: sale.channel || 'pos',
+      order_type: sale.orderType || (sale.deliveryAddress ? 'delivery' : 'counter'),
+      fulfillment_status: sale.fulfillmentStatus || (sale.status === 'pending' ? 'pending' : 'fulfilled'),
+      payment_status: sale.paymentStatus || (sale.paymentMethod === 'credit' ? 'unpaid' : 'paid'),
+      due_amount: sale.paymentMethod === 'credit' ? Number(sale.total) || 0 : 0,
+      shipping_amount: sale.deliveryFee || 0,
+      discount_code: sale.discountCode || null,
+      customer_notes: sale.customerNotes || null,
+      staff_notes: sale.staffNotes || null,
+      courier_name: sale.courierName || null,
+      tracking_number: sale.trackingNumber || null,
+      tracking_url: sale.trackingUrl || null,
+      shipping_address_json: sale.deliveryAddress
+        ? JSON.stringify({
+            address_line1: sale.deliveryAddress,
+            latitude: sale.deliveryLocationLat ?? null,
+            longitude: sale.deliveryLocationLng ?? null,
+          })
+        : null,
     },
   });
 
@@ -150,6 +172,9 @@ export async function commitLocalSale(
         unit_cost: item.unitCost,
         discount: item.discount,
         total_price: item.totalPrice,
+        sku: (item as { sku?: string | null }).sku || null,
+        variant_label: (item as { variantLabel?: string | null }).variantLabel || null,
+        image_url: (item as { imageUrl?: string | null }).imageUrl || null,
       },
     });
 

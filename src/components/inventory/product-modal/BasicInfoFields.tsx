@@ -47,6 +47,62 @@ export function BasicInfoFields(props: ProductFormFieldsProps) {
           />
         </div>
 
+        <div className="md:col-span-2">
+          <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
+            Short Description
+          </label>
+          <input
+            type="text"
+            name="shortDescription"
+            value={formData.shortDescription}
+            onChange={onFieldChange}
+            placeholder="One-line storefront summary"
+            className="w-full h-8 px-2.5 bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] text-neutral-900 dark:text-white text-[13px] rounded focus:border-primary focus:outline-none transition-colors placeholder:text-neutral-400"
+          />
+        </div>
+
+        <div className="md:col-span-2">
+          <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
+            Description
+          </label>
+          <textarea
+            name="description"
+            value={formData.description}
+            onChange={onFieldChange}
+            rows={3}
+            placeholder="Full storefront description..."
+            className="w-full px-2.5 py-2 bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] text-neutral-900 dark:text-white text-[13px] rounded focus:border-primary focus:outline-none transition-colors placeholder:text-neutral-400 resize-y"
+          />
+        </div>
+
+        <div>
+          <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
+            Tags
+          </label>
+          <input
+            type="text"
+            name="tags"
+            value={formData.tags}
+            onChange={onFieldChange}
+            placeholder="summer, cotton, new"
+            className="w-full h-8 px-2.5 bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] text-neutral-900 dark:text-white text-[13px] rounded focus:border-primary focus:outline-none transition-colors placeholder:text-neutral-400"
+          />
+        </div>
+
+        <div>
+          <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
+            Store Slug
+          </label>
+          <input
+            type="text"
+            name="storeSlug"
+            value={formData.storeSlug}
+            onChange={onFieldChange}
+            placeholder="auto from name"
+            className="w-full h-8 px-2.5 bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] text-neutral-900 dark:text-white text-[13px] rounded focus:border-primary focus:outline-none transition-colors placeholder:text-neutral-400"
+          />
+        </div>
+
         <div>
           <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
             Category *

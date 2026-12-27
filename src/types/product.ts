@@ -18,6 +18,10 @@ export interface VariantData {
   cardTitle?: string; // Display label for variant in UI (e.g. "10 Inch")
   cardSubtitle?: string; // Secondary display label (e.g. "Red")
   cost?: number; // Cost price of the specific variant
+  color?: string;
+  colorHex?: string;
+  imageUrl?: string;
+  material?: string;
 }
 
 export interface ProductModifier {
@@ -40,6 +44,10 @@ export interface Product {
   category: string;
   supplier?: string;
   description: string;
+  shortDescription?: string;
+  comparePrice?: number;
+  tags?: string[];
+  storeSlug?: string;
   image?: string;
   taxable: boolean;
   active: boolean;

@@ -48,6 +48,40 @@ export function mapSqliteSale(row: any, items: CartItem[] = [], splitPayments?: 
     extraCharges: extraList,
     deliveryFee: extraVal > 0 ? extraVal : undefined,
     splitPayments: finalSplit && finalSplit.length > 0 ? finalSplit : undefined,
+    channel: row.channel || 'pos',
+    orderType: row.order_type || undefined,
+    fulfillmentStatus: row.fulfillment_status || undefined,
+    paymentStatus: row.payment_status || undefined,
+    courierName: row.courier_name || undefined,
+    trackingNumber: row.tracking_number || undefined,
+    trackingUrl: row.tracking_url || undefined,
+    staffNotes: row.staff_notes || undefined,
+    customerNotes: row.customer_notes || undefined,
+    discountCode: row.discount_code || undefined,
+    deliveryAddress: (() => {
+      const a = row.shipping_address_json;
+      if (!a) return undefined;
+      try {
+        const parsed = typeof a === 'string' ? JSON.parse(a) : a;
+        return parsed?.address_line1 || undefined;
+      } catch { return undefined; }
+    })(),
+    deliveryLocationLat: (() => {
+      const a = row.shipping_address_json;
+      if (!a) return undefined;
+      try {
+        const parsed = typeof a === 'string' ? JSON.parse(a) : a;
+        return parsed?.latitude ?? undefined;
+      } catch { return undefined; }
+    })(),
+    deliveryLocationLng: (() => {
+      const a = row.shipping_address_json;
+      if (!a) return undefined;
+      try {
+        const parsed = typeof a === 'string' ? JSON.parse(a) : a;
+        return parsed?.longitude ?? undefined;
+      } catch { return undefined; }
+    })(),
   };
 }
 

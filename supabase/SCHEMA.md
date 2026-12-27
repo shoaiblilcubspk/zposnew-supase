@@ -276,3 +276,12 @@ Payments (cash/card/bank/credit) ✅ · Customers ✅ · Customer ledger ✅ · 
 Expense categories ✅ · Business/finance settings ✅ · Receipt/barcode layout ✅ ·
 Staff users/roles ✅ · Audit logs ✅ · Local-only per-device settings (never synced) — in
 localStorage/SQLite only (Rule 12).
+
+
+### Catalog sync metadata & RPCs (0040-0043)
+- Migrations `0040_catalog_metadata.sql` … `0043_catalog_sync_complete.sql` add shared catalog fields
+  (`products` descriptions/compare_price/tags_json/store_slug/deleted_at, variant color/size/material/image/sort_order,
+  category slug/parent/sort/description/image, `product_categories`, `channel_category_map`, `channel_media_map`,
+  `variant_presets`), catalog sync RPCs (`catalog_product_upsert`, `catalog_variant_upsert`,
+  `catalog_category_upsert`, `catalog_preset_upsert`, `catalog_image_register`), idempotency log,
+  auto-mapping + catalog outbox triggers, and `channel_catalog_outbox_batch` (latest migration 0056).

@@ -34,6 +34,7 @@ export function ReportsManager() {
     selectedSupplier, setSelectedSupplier, selectedCategory, setSelectedCategory,
     selectedCashier, setSelectedCashier, selectedSalesman, setSelectedSalesman,
     selectedSaleType, setSelectedSaleType, selectedPayment, setSelectedPayment,
+    selectedChannel, setSelectedChannel,
     reportType, validStartDate, validEndDate, isDataLoading, filteredSales, filteredExpenses, filteredPayments,
     salesData, categoryData, saleTypeData, topProducts, featureAnalytics, totalRevenue,
     totalTransactions, averageTransaction, totalCostOfGoods, grossProfit, totalExpenseAmount,
@@ -153,6 +154,18 @@ export function ReportsManager() {
                   onChange={setSelectedPayment}
                   icon={Wallet}
                   iconColor="text-emerald-500"
+                />
+                <SearchableSelect
+                  label={"CHANNEL"}
+                  options={[
+                    { id: 'all', label: "ALL" },
+                    { id: 'pos', label: "POS" },
+                    { id: 'online', label: "ONLINE" },
+                  ]}
+                  value={selectedChannel}
+                  onChange={(v) => setSelectedChannel((v || 'all') as 'all' | 'pos' | 'online')}
+                  icon={Store}
+                  iconColor="text-cyan-500"
                 />
                 <SearchableSelect
                   label={"STORE"}
