@@ -21,6 +21,7 @@ import { initLocalDb, flushLocalDb } from './localDb';
 import { repairLegacyQueueIds } from './queueIdRepair';
 import { startSyncWorker, flushQueue } from './syncWorker';
 import { pullAll, needsBootstrap, forceFullResync } from './pullSync';
+import { getSupabase } from './supabaseClient';
 
 const PULL_INTERVAL_MS = 15_000;
 
@@ -31,6 +32,19 @@ let pullChain: Promise<unknown> = Promise.resolve();
 let lastPullAt: number | null = null;
 let lastPullOk = true;
 let lastPullError: string | null = null;
+let lastStorePushAt = 0;
+
+/** Push pending POS stock changes to the paired e-store (best-effort, server-side worker). */
+async function pushStoreOutbox(): Promise<void> {
+  const now = Date.now();
+  if (now - lastStorePushAt < 30_000) return;
+  lastStorePushAt = now;
+  try {
+    await getSupabase().functions.invoke('store-sync-push', { method: 'POST' });
+  } catch {
+    /* function not deployed / sync not configured — ignore */
+  }
+}
 
 export interface InitResult {
   bootstrapped: boolean;
@@ -81,6 +95,7 @@ async function executePull(
         console.warn('[dataLayer] local mirror flush after pull failed:', err);
       }
     }
+    void pushStoreOutbox();
     return result;
   } catch (err) {
     lastPullOk = false;

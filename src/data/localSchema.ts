@@ -145,7 +145,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
     id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
     product_id TEXT NOT NULL, variant_id TEXT, type TEXT NOT NULL, quantity REAL NOT NULL,
     reference_type TEXT NOT NULL, reference_id TEXT, device_id TEXT, user_id TEXT, actor_id TEXT, notes TEXT,
-    created_at TEXT NOT NULL
+    channel TEXT NOT NULL DEFAULT 'pos', created_at TEXT NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_inv_ledger_product ON inventory_ledger(product_id);`,
   `CREATE INDEX IF NOT EXISTS idx_inv_ledger_ref ON inventory_ledger(reference_type, reference_id);`,
@@ -166,7 +166,7 @@ export const LOCAL_SCHEMA_STATEMENTS: string[] = [
     extra_charges REAL NOT NULL DEFAULT 0, total_amount REAL NOT NULL DEFAULT 0, tendered_amount REAL NOT NULL DEFAULT 0,
     change_amount REAL NOT NULL DEFAULT 0, payment_method TEXT NOT NULL DEFAULT 'cash', status TEXT NOT NULL DEFAULT 'completed',
     refunded_amount REAL NOT NULL DEFAULT 0, sale_type TEXT NOT NULL DEFAULT 'retail', notes TEXT,
-    sold_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+    channel TEXT NOT NULL DEFAULT 'pos', sold_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
   );`,
   `CREATE INDEX IF NOT EXISTS idx_sales_sold_at ON sales(sold_at);`,
   `CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);`,
@@ -395,6 +395,8 @@ export const LOCAL_SCHEMA_MIGRATIONS: string[] = [
   `ALTER TABLE sale_refunds ADD COLUMN refunded_by_id TEXT`,
   `ALTER TABLE sale_audit_log ADD COLUMN performed_by_id TEXT`,
   `ALTER TABLE inventory_ledger ADD COLUMN actor_id TEXT`,
+  `ALTER TABLE inventory_ledger ADD COLUMN channel TEXT NOT NULL DEFAULT 'pos'`,
+  `ALTER TABLE sales ADD COLUMN channel TEXT NOT NULL DEFAULT 'pos'`,
   `ALTER TABLE payments ADD COLUMN actor_id TEXT`,
   `ALTER TABLE customer_ledger ADD COLUMN actor_id TEXT`,
   `ALTER TABLE expenses ADD COLUMN actor_id TEXT`,

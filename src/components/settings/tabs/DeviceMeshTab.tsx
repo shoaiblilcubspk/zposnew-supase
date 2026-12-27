@@ -6,6 +6,7 @@
  * means everything is synced.
  */
 import React from 'react';
+import { StoreSyncConnection } from './StoreSyncConnection';
 import {
   countPending, countFailed, getActiveQueue, retryFailed, discardFailed, flushQueue,
   getPullStatus, pullNow, fullResync, isSupabaseConfigured, hasCloudSession, signInCloud,
@@ -260,6 +261,8 @@ export function DeviceMeshTab() {
           })
         )}
       </div>
+
+      <StoreSyncConnection />
     </div>
   );
 }
