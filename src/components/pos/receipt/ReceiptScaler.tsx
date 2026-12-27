@@ -35,7 +35,7 @@ export function ReceiptScaler({
     if (containerRef.current) ro.observe(containerRef.current);
     if (contentRef.current) ro.observe(contentRef.current);
     return () => ro.disconnect();
-  }, [paperWidthPx]);
+  }, [paperWidthPx, itemsCount]);
 
   // Normal receipts (1-3 items or <= 520px height) show full preview without scrollbar
   const isShortReceipt = itemsCount <= 3 || (contentHeight > 0 && contentHeight <= 520);
@@ -46,7 +46,7 @@ export function ReceiptScaler({
       className={`w-full flex flex-col items-center justify-start py-2 sm:py-3.5 px-1 bg-neutral-100 dark:bg-black/40 rounded-md border border-neutral-200/60 dark:border-white/[0.06] transition-all duration-150 ${
         isShortReceipt
           ? 'overflow-visible'
-          : 'overflow-y-auto max-h-[50vh] sm:max-h-[64vh] md:max-h-[70vh] custom-scrollbar'
+          : 'overflow-y-auto max-h-[56dvh] sm:max-h-[66dvh] md:max-h-[72dvh] custom-scrollbar'
       } ${className}`}
     >
       <div

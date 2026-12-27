@@ -45,7 +45,7 @@ export function TransactionTableMobile({
             <div
               key={tx.id}
               onClick={() => onView(tx)}
-              className="p-3.5 rounded-xl bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] shadow-none cursor-pointer hover:border-neutral-300 dark:hover:border-white/[0.15] transition-colors"
+              className="p-3 rounded-md bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] shadow-none cursor-pointer hover:border-neutral-300 dark:hover:border-white/[0.15] transition-colors"
             >
               <div className="flex justify-between items-start gap-1 mb-1">
                 <p className="text-[13px] font-mono font-bold text-neutral-900 dark:text-white uppercase">

@@ -83,7 +83,7 @@ export function InventoryTable({
               <th className="p-4 text-[12px] font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider text-left w-[32%]">{"Item"}</th>
               <th className="p-4 text-[12px] font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider text-left hidden lg:table-cell w-[20%]">{"SKU / Identifier"}</th>
               <th className="p-4 text-[12px] font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider text-center hidden lg:table-cell w-[14%]">{"Barcode"}</th>
-              <th className="p-4 text-[12px] font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider text-left w-[13%]">{"Price"}</th>
+              <th className="p-4 text-[12px] font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider text-right w-[13%]">{"Price"}</th>
               <th className="p-4 text-[12px] font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider text-center w-[11%]">{"Stock Status"}</th>
               <th className="p-4 text-[12px] font-semibold text-neutral-700 dark:text-neutral-300 uppercase tracking-wider text-right w-[10%]">{"Actions"}</th>
             </tr>
@@ -124,7 +124,7 @@ export function InventoryTable({
                     <BarcodePreview value={product.barcodeValue || product.barcode || ''} inline={true} />
                   </div>
                 </td>
-                <td className="p-4 text-left">
+                <td className="p-4 text-right whitespace-nowrap">
                   <p className="text-[13px] font-mono font-medium tabular-nums text-neutral-900 dark:text-white">{formatCurrency(product.price, appSettings.currency)}</p>
                   {showCost && <p className="text-[12px] font-mono text-neutral-600 dark:text-neutral-400">Cost: {formatCurrency(product.cost || 0, appSettings.currency)}</p>}
                 </td>

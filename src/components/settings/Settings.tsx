@@ -79,7 +79,7 @@ export function Settings() {
               form="settings-form"
               type="submit"
               disabled={isSaving || !canEditSettings}
-              className="lg:hidden h-7.5 px-3 rounded-full bg-primary text-white text-[11.5px] font-semibold flex items-center gap-1.5 shadow-xs hover:bg-primary/90 active:scale-95 transition-all shrink-0 cursor-pointer"
+              className="lg:hidden h-8 px-3 rounded-full bg-primary text-white text-[11.5px] font-semibold flex items-center gap-1.5 shadow-xs hover:bg-primary/90 active:scale-95 transition-all shrink-0 cursor-pointer"
             >
               <span>{isSaving ? 'Saving...' : 'Update'}</span>
             </button>

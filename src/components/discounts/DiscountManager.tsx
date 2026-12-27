@@ -189,7 +189,7 @@ const appSettings = useSettingsStore(s => s.settings);
       {/* Discounts Table */}
       <div className="bg-white dark:bg-surface rounded-md border border-neutral-200 dark:border-white/[0.08] overflow-hidden shadow-none min-h-[calc(100vh-340px)] flex flex-col justify-between">
         <div className="hidden lg:block overflow-x-auto flex-1">
-          <table className="table w-full">
+          <table className="w-full border-collapse">
             <thead className="h-8 bg-neutral-50 dark:bg-white/[0.02] border-b border-neutral-200 dark:border-white/[0.08]">
               <tr>
                 <th className="px-3.5 py-2 text-left text-[11px] font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">{"Discount"}</th>

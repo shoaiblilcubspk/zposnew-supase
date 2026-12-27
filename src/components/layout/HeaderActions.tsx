@@ -51,7 +51,11 @@ export function HeaderActions({
   const onHardRefresh = async () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
-    await executeHardRefresh(forceSync);
+    try {
+      await executeHardRefresh(forceSync);
+    } finally {
+      setIsRefreshing(false);
+    }
   };
 
   return (
@@ -65,7 +69,7 @@ export function HeaderActions({
           type="button"
           onClick={onLockTerminal}
           title="Lock Terminal (⌘L)"
-          className="flex items-center justify-center w-8 h-8 md:w-8 md:h-8 lg:w-8.5 lg:h-8.5 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300"
+          className="flex items-center justify-center w-8 h-8 lg:w-9 lg:h-9 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300"
         >
           <RealIcon name="lock" size={20} className="w-4.5 h-4.5 md:w-5 md:h-5" />
         </button>
@@ -75,7 +79,7 @@ export function HeaderActions({
           type="button"
           onClick={toggleTheme}
           title={appSettings.theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-          className="flex items-center justify-center w-8 h-8 md:w-8 md:h-8 lg:w-8.5 lg:h-8.5 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300"
+          className="flex items-center justify-center w-8 h-8 lg:w-9 lg:h-9 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300"
         >
           <RealIcon
             name={appSettings.theme === 'dark' ? 'sun' : 'moon'}
@@ -91,7 +95,7 @@ export function HeaderActions({
           disabled={isRefreshing}
           aria-label="Hard Refresh"
           title="Hard Refresh & Clean Resync"
-          className="flex items-center justify-center w-8 h-8 md:w-8 md:h-8 lg:w-8.5 lg:h-8.5 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300 group"
+          className="flex items-center justify-center w-8 h-8 lg:w-9 lg:h-9 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300 group"
         >
           <div className={isRefreshing ? 'animate-spin' : 'transition-transform duration-300 group-hover:rotate-180'}>
             <RealIcon name="refresh" size={20} className="w-4.5 h-4.5 md:w-5 md:h-5" />
@@ -108,7 +112,7 @@ export function HeaderActions({
             }}
             aria-label="Settings"
             title="Settings"
-            className="hidden md:flex items-center justify-center w-8 h-8 lg:w-8.5 lg:h-8.5 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300"
+            className="hidden md:flex items-center justify-center w-8 h-8 lg:w-9 lg:h-9 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer text-neutral-700 dark:text-neutral-300"
           >
             <RealIcon name="settings" size={20} className="w-5 h-5" />
           </button>
@@ -122,7 +126,7 @@ export function HeaderActions({
           }}
           aria-label="Sign out"
           title="Sign Out"
-          className="hidden md:flex items-center justify-center w-8 h-8 lg:w-8.5 lg:h-8.5 rounded-full hover:bg-rose-50 dark:hover:bg-rose-500/15 text-neutral-600 hover:text-rose-600 dark:text-neutral-300 dark:hover:text-rose-400 active:scale-90 transition-all duration-150 cursor-pointer"
+          className="hidden md:flex items-center justify-center w-8 h-8 lg:w-9 lg:h-9 rounded-full hover:bg-rose-50 dark:hover:bg-rose-500/15 text-neutral-600 hover:text-rose-600 dark:text-neutral-300 dark:hover:text-rose-400 active:scale-90 transition-all duration-150 cursor-pointer"
         >
           <RealIcon name="exit" size={20} className="w-5 h-5" />
         </button>
@@ -135,10 +139,10 @@ export function HeaderActions({
           type="button"
           onClick={() => onShowMobileMenu?.()}
           title={`${appCurrentUser?.name || 'User'} (${appCurrentUser?.role || 'Admin'}) · ${failedCount > 0 ? `${failedCount} failed to sync` : pendingCount > 0 ? `${pendingCount} pending sync` : 'Cloud synced'}`}
-          className="group relative flex items-center gap-1.5 md:gap-2 pl-0.5 pr-2 md:pr-3 h-7 md:h-8.5 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
+          className="group relative flex items-center gap-1.5 md:gap-2 pl-0.5 pr-2 md:pr-3 h-8 md:h-9 rounded-full hover:bg-white dark:hover:bg-white/10 active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
         >
           {/* Avatar with cleanly positioned external status dot */}
-          <div className="relative shrink-0 flex items-center justify-center w-6 h-6 md:w-7.5 md:h-7.5 lg:w-8 lg:h-8 rounded-full ring-1 md:ring-1.5 ring-neutral-200 dark:ring-white/15 overflow-visible bg-neutral-200 dark:bg-white/10">
+          <div className="relative shrink-0 flex items-center justify-center w-6 h-6 md:w-7 md:h-7 lg:w-8 lg:h-8 rounded-full ring-1 md:ring-1.5 ring-neutral-200 dark:ring-white/15 overflow-visible bg-neutral-200 dark:bg-white/10">
             <Avatar
               src={appCurrentUser?.avatar || undefined}
               name={appCurrentUser?.name || 'S'}

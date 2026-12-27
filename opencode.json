@@ -1,12 +1,223 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "anthropic/claude-opus-4-8",
-  "provider": {
+  "model": "agentrouter-responses/deepseek-v4.1-flash",
+  "providers": {
     "anthropic": {
-      "options": {
+      "settings": {
         "apiKey": "sk-KGrFaiGN20WiTyfpeLWCaaQmiOHWBQCLqnATlV1A4QnR0m1S",
         "baseURL": "https://api.justwoker.icu/v1"
       }
     }
-  }
+  },
+  "agents": {
+    "title": {
+      "model": "agentrouter-responses/deepseek-v4.1-flash"
+    },
+    "summary": {
+      "model": "agentrouter-responses/deepseek-v4.1-flash"
+    },
+    "compaction": {
+      "model": "agentrouter-responses/deepseek-v4.1-flash"
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "background": false,
+    "keep": {
+      "tokens": 8000
+    },
+    "buffer": "20%"
+  },
+  "tool_output": {
+    "max_lines": 400,
+    "max_bytes": 20000
+  },
+  "media": {
+    "image": {
+      "auto_resize": true,
+      "max_width": 1280,
+      "max_height": 1280,
+      "max_base64_bytes": 1048576
+    }
+  },
+  "watcher": {
+    "ignore": [
+      "node_modules/**",
+      ".next/**",
+      "dist/**",
+      "dist-electron/**",
+      "build/**",
+      "coverage/**",
+      ".cache/**",
+      "*.log",
+      "logs/**",
+      "android/app/build/**",
+      "android/build/**",
+      "ios/App/build/**",
+      "release-installers/**",
+      "release-output/**"
+    ]
+  },
+  "permissions": [
+    {
+      "action": "read",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "glob",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "grep",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.example",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.local.example",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "env backups/*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.pem",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.key",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "secrets/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env.*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env.example",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env.local.example",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "env backups/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "supabase/migrations/*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "cat *.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "head *.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "tail *.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rm *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "rmdir *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "unlink *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git rm *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git reset --hard *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "node scripts/supabase-migrate.mjs*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "supabase db reset*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "supabase db push*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "supabase migration *",
+      "effect": "ask"
+    }
+  ]
 }

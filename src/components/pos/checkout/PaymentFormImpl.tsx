@@ -185,10 +185,10 @@ export function PaymentForm({
                 disabled={paymentMethod !== 'cash'}
               />
             </div>
-            <div className="grid grid-cols-4 gap-1.5 min-h-[28px]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 min-h-[28px]">
               {paymentMethod === 'cash' && quickAmounts.map((amt, idx) => (
                 <button key={`${amt}-${idx}`} onClick={() => setAmountPaid(amt.toString())}
-                  className="h-7 bg-white dark:bg-surface text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/10 text-[12px] font-mono font-medium border border-neutral-200 dark:border-white/[0.08] rounded transition-colors tabular-nums">
+                  className="h-8 sm:h-7 bg-white dark:bg-surface text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/10 text-[12px] font-mono font-medium border border-neutral-200 dark:border-white/[0.08] rounded transition-colors tabular-nums whitespace-nowrap px-2">
                   {appSettings.currency || 'Rs'} {Math.round(amt)}
                 </button>
               ))}

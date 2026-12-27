@@ -20,7 +20,7 @@ import { flushLocalDb } from '../../data/localDb';
 import { flushDb } from '../db';
 import { sonner } from '../sonner';
 
-const SYNC_TIMEOUT_MS = 30_000;
+const SYNC_TIMEOUT_MS = 12_000;
 
 function isOffline(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;

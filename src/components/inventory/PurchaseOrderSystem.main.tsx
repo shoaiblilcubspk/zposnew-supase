@@ -195,7 +195,7 @@ export function PurchaseOrderSystem() {
               onClick={handleReset}
               variant="secondary"
               size="sm"
-              className="h-8.5 px-3 text-[12px]"
+              className="h-9 px-3 text-[12px]"
               icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
             >
               Discard PO
@@ -223,7 +223,7 @@ export function PurchaseOrderSystem() {
               onClick={handleBulkAdmit}
               variant="primary"
               size="sm"
-              className="h-8.5 px-4 text-[12px] font-semibold"
+              className="h-9 px-4 text-[12px] font-semibold"
               icon={<CheckCircle2 className="h-4 w-4" />}
             >
               Commit &amp; Add to Stock

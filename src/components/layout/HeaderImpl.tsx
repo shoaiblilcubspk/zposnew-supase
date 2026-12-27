@@ -112,7 +112,7 @@ export function Header({
               type="button"
               onClick={() => scrollNav('left')}
               aria-label="Scroll left"
-              className="absolute -left-1 z-30 flex items-center justify-center w-7.5 h-7.5 rounded-full bg-white dark:bg-[#222226] text-neutral-700 dark:text-neutral-200 border border-neutral-300 dark:border-white/20 shadow-md hover:scale-110 hover:border-primary hover:text-primary active:scale-95 transition-all cursor-pointer"
+              className="absolute -left-1 z-30 flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#222226] text-neutral-700 dark:text-neutral-200 border border-neutral-300 dark:border-white/20 shadow-md hover:scale-110 hover:border-primary hover:text-primary active:scale-95 transition-all cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
             </button>
@@ -149,7 +149,7 @@ export function Header({
               type="button"
               onClick={() => scrollNav('right')}
               aria-label="Scroll right"
-              className="absolute -right-1 z-30 flex items-center justify-center w-7.5 h-7.5 rounded-full bg-white dark:bg-[#222226] text-neutral-700 dark:text-neutral-200 border border-neutral-300 dark:border-white/20 shadow-md hover:scale-110 hover:border-primary hover:text-primary active:scale-95 transition-all cursor-pointer"
+              className="absolute -right-1 z-30 flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#222226] text-neutral-700 dark:text-neutral-200 border border-neutral-300 dark:border-white/20 shadow-md hover:scale-110 hover:border-primary hover:text-primary active:scale-95 transition-all cursor-pointer"
             >
               <ChevronRight className="w-4 h-4 stroke-[2.5]" />
             </button>

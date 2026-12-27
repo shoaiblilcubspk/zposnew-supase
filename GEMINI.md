@@ -83,6 +83,7 @@
 - **Single Accent:** 1 accent color (selected row + primary button only). All else in grey. Status = icon + neutral text, NOT colored pills.
 - **Strict 4px Grid & Alignment:** 16px icons centered on text. Labels left, numbers right (`tabular-nums font-mono`). Nothing centered.
 - **Anti-AI Rules & Specifics:** Zero gradients, zero pastel icon tiles, asymmetric metrics, tight radiuses, circular cross dismiss badges on images, accessible dark mode selects, numbered pagination, and Title Case modals — detailed in **`docs/UI_RULES.md`**.
+- **Click-Response & Click-Origin Modals (Always Active):** Har button, tab, link, aur card par global `.ui-ripple` + press feedback (`src/shared/ui/clickOrigin.ts`) aur har `Modal` / `DialogProvider` par click-origin spring animation hamesha active rahegi — kisi bhi naye tab, page, ya component par automatic kaam karegi.
 - Loaders: `<SkeletonLoader />` only. No generic spinners.
 - Modals: center on mobile (`items-center justify-center`). Form modals `maxWidth="lg"|"xl"` + `md:grid-cols-2`.
 - Media: ALL image uploads via `MediaLibrary` component. Direct file-pickers banned.

@@ -199,7 +199,7 @@ export function ReceiptPrint({ sale, onClose }: ReceiptPrintProps) {
               <button
                 type="button"
                 onClick={handleWhatsAppRedirect}
-                className="h-7.5 px-2.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-none"
+                className="h-8 px-2.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer shadow-none"
                 title="Send receipt via WhatsApp"
               >
                 <MessageCircle className="w-3.5 h-3.5" />

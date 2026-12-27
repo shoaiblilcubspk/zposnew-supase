@@ -89,7 +89,7 @@ export function Button({
       type={type}
       disabled={disabled || loading}
       className={cn(
-        'btn',
+        'btn click-respond',
         variantClass[variant],
         sizeClass[size],
         fullWidth && 'w-full',

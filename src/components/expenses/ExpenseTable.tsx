@@ -27,13 +27,13 @@ export function ExpenseTable({
       <div className="hidden lg:block overflow-x-auto scrollbar-hide flex-1">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="h-8 bg-neutral-50 dark:bg-white/[0.02] border-b border-neutral-200 dark:border-white/[0.08]">
-              <th className="px-3.5 text-[11px] font-medium uppercase text-neutral-500 dark:text-neutral-400 tracking-wider">{"Date & Time"}</th>
-              <th className="px-3.5 text-[11px] font-medium uppercase text-neutral-500 dark:text-neutral-400 tracking-wider">{"Description"}</th>
-              <th className="px-3.5 text-[11px] font-medium uppercase text-neutral-500 dark:text-neutral-400 tracking-wider text-center">{"Category"}</th>
-              <th className="px-3.5 text-[11px] font-medium uppercase text-neutral-500 dark:text-neutral-400 tracking-wider text-center">{"Method"}</th>
-              <th className="px-3.5 text-[11px] font-medium uppercase text-neutral-500 dark:text-neutral-400 tracking-wider text-right">{"Amount"}</th>
-              <th className="px-3.5 text-[11px] font-medium uppercase text-neutral-500 dark:text-neutral-400 tracking-wider text-right">{"Actions"}</th>
+            <tr className="h-9 bg-neutral-50 dark:bg-white/[0.02] border-b border-neutral-200 dark:border-white/[0.08]">
+              <th className="px-4 text-[11px] font-semibold uppercase text-neutral-600 dark:text-neutral-300 tracking-wider whitespace-nowrap">{"Date & Time"}</th>
+              <th className="px-4 text-[11px] font-semibold uppercase text-neutral-600 dark:text-neutral-300 tracking-wider">{"Description"}</th>
+              <th className="px-4 text-[11px] font-semibold uppercase text-neutral-600 dark:text-neutral-300 tracking-wider text-center whitespace-nowrap">{"Category"}</th>
+              <th className="px-4 text-[11px] font-semibold uppercase text-neutral-600 dark:text-neutral-300 tracking-wider text-center whitespace-nowrap">{"Method"}</th>
+              <th className="px-4 text-[11px] font-semibold uppercase text-neutral-600 dark:text-neutral-300 tracking-wider text-right whitespace-nowrap">{"Amount"}</th>
+              <th className="px-4 text-[11px] font-semibold uppercase text-neutral-600 dark:text-neutral-300 tracking-wider text-right whitespace-nowrap">{"Actions"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100 dark:divide-white/[0.04]">
@@ -49,33 +49,33 @@ export function ExpenseTable({
               </tr>
             ) : (
               paginatedExpenses.map((expense) => (
-                <tr key={expense.id} className="h-11 hover:bg-neutral-50 dark:hover:bg-white/[0.02] transition-colors">
-                  <td className="px-3.5">
-                    <p className="text-[12px] font-mono text-neutral-900 dark:text-white leading-none">{formatAppDate(expense.date, appSettings.country)}</p>
-                    <p className="text-[11px] text-neutral-400 font-mono mt-0.5">{formatAppTime(expense.date, appSettings.country)}</p>
+                <tr key={expense.id} className="h-12 hover:bg-neutral-50 dark:hover:bg-white/[0.02] transition-colors">
+                  <td className="px-4 whitespace-nowrap align-middle">
+                    <p className="text-[12.5px] font-mono font-medium text-neutral-900 dark:text-white leading-none">{formatAppDate(expense.date, appSettings.country)}</p>
+                    <p className="text-[11px] text-neutral-400 font-mono mt-1">{formatAppTime(expense.date, appSettings.country)}</p>
                   </td>
-                  <td className="px-3.5">
-                    <p className="text-[13px] font-medium text-neutral-900 dark:text-white truncate max-w-[220px]">{expense.description}</p>
+                  <td className="px-4 align-middle">
+                    <p className="text-[13px] font-medium text-neutral-900 dark:text-white truncate max-w-[260px]">{expense.description}</p>
                     <div className="flex items-center gap-1.5 mt-0.5">
-                      {expense.notes && <span className="text-[11px] text-neutral-400 truncate max-w-[150px]">{expense.notes}</span>}
+                      {expense.notes && <span className="text-[11px] text-neutral-400 truncate max-w-[180px]">{expense.notes}</span>}
                       {expense.notes && expense.addedBy && <span className="text-neutral-300 dark:text-white/10 text-[9px]">•</span>}
-                      {expense.addedBy && <span className="text-[10px] text-primary font-mono">By {expense.addedBy}</span>}
+                      {expense.addedBy && <span className="text-[10.5px] text-primary font-mono">By {expense.addedBy}</span>}
                     </div>
                   </td>
-                  <td className="px-3.5 text-center">
+                  <td className="px-4 text-center whitespace-nowrap align-middle">
                     <Badge tone="warning" size="sm">
                       {expense.category}
                     </Badge>
                   </td>
-                  <td className="px-3.5 text-center">
+                  <td className="px-4 text-center whitespace-nowrap align-middle">
                     <Badge tone="neutral" size="sm">
                       {expense.paymentMethod}
                     </Badge>
                   </td>
-                  <td className="px-3.5 text-right font-mono font-semibold text-rose-500 text-[13px] tabular-nums">
+                  <td className="px-4 text-right whitespace-nowrap font-mono font-semibold text-rose-500 text-[13px] tabular-nums align-middle">
                     -{formatCurrency(expense.amount, appSettings.currency)}
                   </td>
-                  <td className="px-3.5 text-right">
+                  <td className="px-4 text-right whitespace-nowrap align-middle">
                     <div className="flex justify-end items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
                       <Button
                         variant="ghost"

@@ -74,7 +74,7 @@ export function MobileMenuDrawer({
           style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}
         >
           {/* iOS Account / Profile Card */}
-          <div className="mx-3 mb-2.5 p-2 rounded-2xl bg-neutral-100/70 dark:bg-white/[0.04] border border-black/[0.04] dark:border-white/[0.06] flex items-center gap-2.5">
+          <div className="mx-3 mb-2.5 p-2 rounded-lg bg-neutral-100/70 dark:bg-white/[0.04] border border-black/[0.04] dark:border-white/[0.06] flex items-center gap-2.5">
             <Avatar
               src={appCurrentUser?.avatar || undefined}
               name={appCurrentUser?.name || 'Z'}
@@ -113,7 +113,7 @@ export function MobileMenuDrawer({
                     navigate('/' + item.id);
                     onHideMobileMenu?.();
                   }}
-                  className={`group relative flex flex-col items-center justify-center p-2 rounded-2xl border transition-all duration-150 active:scale-[0.93] min-h-[76px] ${
+                  className={`group relative flex flex-col items-center justify-center p-2 rounded-lg border transition-all duration-150 active:scale-[0.93] min-h-[76px] ${
                     active
                       ? 'bg-primary text-white border-primary shadow-[0_4px_14px_rgba(16,185,129,0.35)]'
                       : 'bg-neutral-100/70 dark:bg-white/[0.04] text-neutral-800 dark:text-neutral-200 border-black/[0.04] dark:border-white/[0.06] hover:bg-neutral-100 dark:hover:bg-white/[0.08] shadow-sm'
@@ -138,7 +138,7 @@ export function MobileMenuDrawer({
           </p>
 
           {/* Grouped iOS Settings Card */}
-          <div className="mx-3 rounded-2xl bg-neutral-100/70 dark:bg-white/[0.04] border border-black/[0.04] dark:border-white/[0.06] overflow-hidden divide-y divide-black/[0.04] dark:divide-white/[0.06] mb-2.5 shadow-sm">
+          <div className="mx-3 rounded-lg bg-neutral-100/70 dark:bg-white/[0.04] border border-black/[0.04] dark:border-white/[0.06] overflow-hidden divide-y divide-black/[0.04] dark:divide-white/[0.06] mb-2.5 shadow-sm">
             {onLockTerminal && (
               <button
                 type="button"

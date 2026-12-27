@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { getClickOriginOffset } from './clickOrigin';
 
 interface ModalProps {
   isOpen?: boolean;
@@ -45,13 +46,26 @@ export function Modal({
 }: ModalProps) {
   const activeOpen = Boolean(isOpen ?? open);
   const [render, setRender] = useState(activeOpen);
+  const [entered, setEntered] = useState(false);
+  const [origin, setOrigin] = useState<{ x: number; y: number }>(() => getClickOriginOffset());
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (activeOpen) {
+      setOrigin(getClickOriginOffset());
       setRender(true);
+      setEntered(false);
       document.body.style.overflow = 'hidden';
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setEntered(true));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
     } else {
+      setEntered(false);
       const timer = setTimeout(() => {
         setRender(false);
         const otherOpenModals = Array.from(document.querySelectorAll('[data-modal="true"]'))
@@ -62,14 +76,6 @@ export function Modal({
       }, 250);
       return () => clearTimeout(timer);
     }
-    
-    return () => {
-      const otherOpenModals = Array.from(document.querySelectorAll('[data-modal="true"]'))
-        .filter(el => el !== containerRef.current);
-      if (otherOpenModals.length === 0) {
-        document.body.style.overflow = '';
-      }
-    };
   }, [activeOpen]);
 
   useEffect(() => {
@@ -83,22 +89,28 @@ export function Modal({
   if (!render) return null;
 
   const modalContent = (
-    <div ref={containerRef} data-modal="true" className="fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-6 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom)+var(--bottom-nav-clearance))] sm:pt-6 sm:pb-[calc(1.5rem+var(--bottom-nav-clearance))]">
+    <div ref={containerRef} data-modal="true" className="fixed inset-0 z-[1000] flex items-center justify-center p-2.5 sm:p-5 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
       {/* Backdrop */}
       <div 
         onClick={onClose}
-        className={`absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity duration-150 ${activeOpen ? 'opacity-100' : 'opacity-0'}`}
+        className={`absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity duration-200 ${entered ? 'opacity-100' : 'opacity-0'}`}
       />
       
       {/* Dialog */}
       <div 
+        style={{
+          transform: entered
+            ? 'translate3d(0, 0, 0) scale(1)'
+            : `translate3d(${origin.x}px, ${origin.y}px, 0) scale(0.78)`,
+          transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
         className={cn(
-          "relative flex flex-col w-full sm:w-[90vw] bg-white dark:bg-[#121215] border border-neutral-200 dark:border-white/10",
+          "relative flex flex-col w-full sm:w-[92vw] bg-white dark:bg-[#121215] border border-neutral-200 dark:border-white/10",
           "rounded-lg shadow-2xl overflow-hidden",
           maxWidthClasses[maxWidth],
-            "max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom)-var(--bottom-nav-clearance))] md:max-h-[calc(90dvh-env(safe-area-inset-top)-var(--bottom-nav-clearance))]",
-          "transition-all duration-150 ease-out",
-          activeOpen ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-2 scale-98 opacity-0',
+          "max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[92dvh]",
+          "transition-[transform,opacity] duration-[280ms]",
+          entered ? 'opacity-100' : 'opacity-0',
           className
         )}
       >
@@ -129,7 +141,7 @@ export function Modal({
 
         {/* Body */}
         <div className={cn(
-          "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-5 sm:p-6 text-default custom-scrollbar",
+          "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-5 text-default custom-scrollbar",
           bodyClassName
         )}>
           {children}
@@ -137,7 +149,7 @@ export function Modal({
 
         {/* Footer */}
         {footer && (
-          <div className="flex-shrink-0 px-5 sm:px-6 py-4 border-t border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-[#151518] pb-[calc(1rem+env(safe-area-inset-bottom)+var(--bottom-nav-clearance))] sm:pb-[calc(1rem+var(--bottom-nav-clearance))]">
+          <div className="flex-shrink-0 px-4 sm:px-5 py-3 sm:py-3.5 border-t border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-[#151518] pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3.5">
             {footer}
           </div>
         )}

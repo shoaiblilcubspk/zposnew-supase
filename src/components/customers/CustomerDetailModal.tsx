@@ -104,7 +104,7 @@ export function CustomerDetailModal({ customer: initialCustomer, onClose }: Cust
           {activeTab === 'details' && (
             <div className="space-y-4">
               {/* Metric Cards */}
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] p-3 rounded-md shadow-none">
                   <p className="text-[10px] font-mono text-neutral-500 uppercase tracking-wider mb-0.5">Total Spent</p>
                   <p className="text-[15px] font-mono tabular-nums font-bold text-neutral-900 dark:text-white">{formatCurrency(totalSpent, appSettings.currency)}</p>

@@ -82,64 +82,72 @@ export function TransactionHeaderCards({
       </div>
 
       {/* Wallets & Cash Flow Breakdown */}
-      <div className="bg-white dark:bg-surface p-3.5 sm:p-4 rounded-xl border border-neutral-200 dark:border-white/[0.08] shadow-none space-y-3 overflow-visible">
+      <div className="bg-white dark:bg-surface p-3 sm:p-3.5 rounded-md border border-neutral-200 dark:border-white/[0.08] shadow-none space-y-2.5">
         <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight text-neutral-700 dark:text-neutral-300">
-          <Wallet className="h-4 w-4 text-neutral-600 dark:text-neutral-400" />
+          <Wallet className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
           <span>Wallet Balances</span>
         </div>
 
-        <div className={`grid grid-cols-3 ${(appSettings.enableCreditSales || appSettings.enable_credit_sales) ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-2 sm:gap-4 pt-4 sm:pt-8 overflow-visible`}>
-          <div className="group relative bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] rounded-2xl pt-4 pb-2 sm:pt-7 sm:pb-3.5 px-2 sm:px-3 flex flex-col items-center justify-center text-center shadow-none hover:border-neutral-300 dark:hover:border-white/20 hover:shadow-md transition-all overflow-visible">
-            <div className="-mt-7 sm:-mt-12 mb-1 sm:mb-2 shrink-0 flex items-center justify-center drop-shadow-[0_8px_16px_rgba(0,0,0,0.18)] dark:drop-shadow-[0_12px_24px_rgba(0,0,0,0.5)] transition-transform duration-200 group-hover:scale-115 group-hover:-translate-y-1.5">
-              <RealIcon name="cashWallet" size="lg" className="sm:hidden" />
-              <RealIcon name="cashWallet" size={70} className="hidden sm:inline-block" />
+        <div className={`grid ${(appSettings.enableCreditSales || appSettings.enable_credit_sales) ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'} gap-2 sm:gap-3`}>
+          <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+            <div className="shrink-0 flex items-center justify-center">
+              <RealIcon name="cashWallet" size={28} className="sm:hidden" />
+              <RealIcon name="cashWallet" size={34} className="hidden sm:inline-block" />
             </div>
-            <span className="text-[12.5px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight">
-              {formatCurrency(walletTotals.cash, appSettings.currency)}
-            </span>
-            <span className="text-[9px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight mt-0.5 sm:mt-1 leading-tight truncate max-w-full">
-              Cash Wallet
-            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight truncate">
+                Cash Wallet
+              </p>
+              <p className="text-[13px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight mt-0.5 truncate">
+                {formatCurrency(walletTotals.cash, appSettings.currency)}
+              </p>
+            </div>
           </div>
 
-          <div className="group relative bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] rounded-2xl pt-4 pb-2 sm:pt-7 sm:pb-3.5 px-2 sm:px-3 flex flex-col items-center justify-center text-center shadow-none hover:border-neutral-300 dark:hover:border-white/20 hover:shadow-md transition-all overflow-visible">
-            <div className="-mt-7 sm:-mt-12 mb-1 sm:mb-2 shrink-0 flex items-center justify-center drop-shadow-[0_8px_16px_rgba(0,0,0,0.18)] dark:drop-shadow-[0_12px_24px_rgba(0,0,0,0.5)] transition-transform duration-200 group-hover:scale-115 group-hover:-translate-y-1.5">
-              <RealIcon name="cardWallet" size="lg" className="sm:hidden" />
-              <RealIcon name="cardWallet" size={70} className="hidden sm:inline-block" />
+          <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+            <div className="shrink-0 flex items-center justify-center">
+              <RealIcon name="cardWallet" size={28} className="sm:hidden" />
+              <RealIcon name="cardWallet" size={34} className="hidden sm:inline-block" />
             </div>
-            <span className="text-[12.5px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight">
-              {formatCurrency(walletTotals.card, appSettings.currency)}
-            </span>
-            <span className="text-[9px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight mt-0.5 sm:mt-1 leading-tight truncate max-w-full">
-              Card Wallet
-            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight truncate">
+                Card Wallet
+              </p>
+              <p className="text-[13px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight mt-0.5 truncate">
+                {formatCurrency(walletTotals.card, appSettings.currency)}
+              </p>
+            </div>
           </div>
 
-          <div className="group relative bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] rounded-2xl pt-4 pb-2 sm:pt-7 sm:pb-3.5 px-2 sm:px-3 flex flex-col items-center justify-center text-center shadow-none hover:border-neutral-300 dark:hover:border-white/20 hover:shadow-md transition-all overflow-visible">
-            <div className="-mt-7 sm:-mt-12 mb-1 sm:mb-2 shrink-0 flex items-center justify-center drop-shadow-[0_8px_16px_rgba(0,0,0,0.18)] dark:drop-shadow-[0_12px_24px_rgba(0,0,0,0.5)] transition-transform duration-200 group-hover:scale-115 group-hover:-translate-y-1.5">
-              <RealIcon name="bankWallet" size="lg" className="sm:hidden" />
-              <RealIcon name="bankWallet" size={70} className="hidden sm:inline-block" />
+          <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+            <div className="shrink-0 flex items-center justify-center">
+              <RealIcon name="bankWallet" size={28} className="sm:hidden" />
+              <RealIcon name="bankWallet" size={34} className="hidden sm:inline-block" />
             </div>
-            <span className="text-[12.5px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight">
-              {formatCurrency(walletTotals.online, appSettings.currency)}
-            </span>
-            <span className="text-[9px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight mt-0.5 sm:mt-1 leading-tight truncate max-w-full">
-              Online
-            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight truncate">
+                Online
+              </p>
+              <p className="text-[13px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight mt-0.5 truncate">
+                {formatCurrency(walletTotals.online, appSettings.currency)}
+              </p>
+            </div>
           </div>
 
           {(appSettings.enableCreditSales || appSettings.enable_credit_sales) && (
-            <div className="group relative bg-white dark:bg-surface border border-neutral-200 dark:border-white/[0.08] rounded-2xl pt-4 pb-2 sm:pt-7 sm:pb-3.5 px-2 sm:px-3 flex flex-col items-center justify-center text-center shadow-none hover:border-neutral-300 dark:hover:border-white/20 hover:shadow-md transition-all overflow-visible">
-              <div className="-mt-7 sm:-mt-12 mb-1 sm:mb-2 shrink-0 flex items-center justify-center drop-shadow-[0_8px_16px_rgba(0,0,0,0.18)] dark:drop-shadow-[0_12px_24px_rgba(0,0,0,0.5)] transition-transform duration-200 group-hover:scale-115 group-hover:-translate-y-1.5">
-                <RealIcon name="expenses" size="lg" className="sm:hidden" />
-                <RealIcon name="expenses" size={70} className="hidden sm:inline-block" />
+            <div className="bg-neutral-50/70 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/[0.08] rounded-md p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 transition-colors hover:border-neutral-300 dark:hover:border-white/20">
+              <div className="shrink-0 flex items-center justify-center">
+                <RealIcon name="expenses" size={28} className="sm:hidden" />
+                <RealIcon name="expenses" size={34} className="hidden sm:inline-block" />
               </div>
-              <span className="text-[12.5px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight">
-                {formatCurrency((walletTotals.creditGiven || 0) - (walletTotals.creditRecovered || 0), appSettings.currency)}
-              </span>
-              <span className="text-[9px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight mt-0.5 sm:mt-1 leading-tight truncate max-w-full">
-                Credit Wallet
-              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] sm:text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-tight truncate">
+                  Credit Wallet
+                </p>
+                <p className="text-[13px] sm:text-[15px] font-mono font-bold tabular-nums text-neutral-900 dark:text-white leading-tight mt-0.5 truncate">
+                  {formatCurrency((walletTotals.creditGiven || 0) - (walletTotals.creditRecovered || 0), appSettings.currency)}
+                </p>
+              </div>
             </div>
           )}
         </div>
