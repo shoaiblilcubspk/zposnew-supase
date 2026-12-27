@@ -1,19 +1,20 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useMemo, useEffect, useRef } from 'react';
+import { useSessionState } from '../../../shared/navigation/navigationMemory';
 import { getTimezone, getStartOfDayInTimezone, getEndOfDayInTimezone, getStartOfInputDayInTimezone, getEndOfInputDayInTimezone } from '../../../lib/dateUtils';
 import { isDraftSale } from '../../../lib/reportsUtils';
 import { salesService, expensesService } from '../../../lib/services';
 import { Sale, Expense } from '../../../types';
 
 export function useReportFilters(appSettings: any, appSales: any, appExpenses: any, appPayments: any, appProducts: any) {
-  const [dateRange, setDateRange] = useState('today');
-  const [startDateInput, setStartDateInput] = useState('');
-  const [endDateInput, setEndDateInput] = useState('');
-  const [selectedSupplier, setSelectedSupplier] = useState('All');
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [selectedCashier, setSelectedCashier] = useState('All');
-  const [selectedSalesman, setSelectedSalesman] = useState('All');
-  const [selectedSaleType, setSelectedSaleType] = useState<'all' | 'retail' | 'wholesale'>('all');
-  const [selectedPayment, setSelectedPayment] = useState('All');
+  const [dateRange, setDateRange] = useSessionState('reports:dateRange', 'today');
+  const [startDateInput, setStartDateInput] = useSessionState('reports:startDateInput', '');
+  const [endDateInput, setEndDateInput] = useSessionState('reports:endDateInput', '');
+  const [selectedSupplier, setSelectedSupplier] = useSessionState('reports:selectedSupplier', 'All');
+  const [selectedCategory, setSelectedCategory] = useSessionState('reports:selectedCategory', 'All');
+  const [selectedCashier, setSelectedCashier] = useSessionState('reports:selectedCashier', 'All');
+  const [selectedSalesman, setSelectedSalesman] = useSessionState('reports:selectedSalesman', 'All');
+  const [selectedSaleType, setSelectedSaleType] = useSessionState<'all' | 'retail' | 'wholesale'>('reports:selectedSaleType', 'all');
+  const [selectedPayment, setSelectedPayment] = useSessionState('reports:selectedPayment', 'All');
 
   const { validStartDate, validEndDate } = useMemo(() => {
     const timezone = getTimezone(appSettings?.country ?? 'US');

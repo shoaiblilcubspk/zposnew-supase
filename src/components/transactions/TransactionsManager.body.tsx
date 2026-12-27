@@ -1,6 +1,6 @@
 import { useCustomersStore, useExpensesStore, useInventoryStore, usePaymentsStore, useSalesStore, useSettingsStore, useUiStore, useUsersStore } from '../../stores';
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronLeft } from 'lucide-react';
 import { useApp } from '../../context/SupabaseAppContext';
 import { useAuth } from '../../context/AuthContext';
@@ -18,12 +18,14 @@ import { TransactionFilters } from './TransactionFilters';
 import { TransactionHeaderCards } from './TransactionHeaderCards';
 import { WalletTimelineModal } from './WalletTimelineModal';
 import type { WalletTimelineWallet } from '../../lib/walletTimeline';
+import { useSessionState, readMemory } from '../../shared/navigation/navigationMemory';
 import { isDraftSale, computeDateRange } from './TransactionsManager.utils';
 import { getEffectiveTotal } from '../../lib/reportsUtils';
 import { useCloudSearch } from './TransactionsManager.cloudSearch';
 
 export function TransactionsManager() {
   const navigate = useNavigate();
+  const location = useLocation();
   const appSettings = useSettingsStore(s => s.settings);
   const appSales = useSalesStore(s => s.sales);
   const appPendingReturnSaleId = useUiStore(s => s.pendingReturnSaleId);
@@ -43,15 +45,15 @@ export function TransactionsManager() {
   const showWholesale = !!wholesaleEnabled;
   const activeCardsCount = 2 + (showRetail ? 1 : 0) + (showWholesale ? 1 : 0);
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [paymentFilter, setPaymentFilter] = useState('all');
-  const [dateFilter, setDateFilter] = useState('today');
-  const [startDateInput, setStartDateInput] = useState('');
-  const [endDateInput, setEndDateInput] = useState('');
-  const [saleTypeFilter, setSaleTypeFilter] = useState<'all' | 'retail' | 'wholesale'>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'sales' | 'refunds'>('all');
-  const [selectedCashier, setSelectedCashier] = useState('all');
-  const [selectedSalesman, setSelectedSalesman] = useState('all');
+  const [searchTerm, setSearchTerm] = useSessionState('tx:searchTerm', '');
+  const [paymentFilter, setPaymentFilter] = useSessionState('tx:paymentFilter', 'all');
+  const [dateFilter, setDateFilter] = useSessionState('tx:dateFilter', 'today');
+  const [startDateInput, setStartDateInput] = useSessionState('tx:startDateInput', '');
+  const [endDateInput, setEndDateInput] = useSessionState('tx:endDateInput', '');
+  const [saleTypeFilter, setSaleTypeFilter] = useSessionState<'all' | 'retail' | 'wholesale'>('tx:saleTypeFilter', 'all');
+  const [statusFilter, setStatusFilter] = useSessionState<'all' | 'sales' | 'refunds'>('tx:statusFilter', 'all');
+  const [selectedCashier, setSelectedCashier] = useSessionState('tx:selectedCashier', 'all');
+  const [selectedSalesman, setSelectedSalesman] = useSessionState('tx:selectedSalesman', 'all');
   const [_isLoadingMore, setIsLoadingMore] = useState(false);
   const [refreshKey, _setRefreshKey] = useState(0);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -112,7 +114,10 @@ export function TransactionsManager() {
 
   const [selectedTransaction, setSelectedTransaction] = useState<Sale | null>(null);
   const [reprintSale, setReprintSale] = useState<Sale | null>(null);
-  const [walletTimeline, setWalletTimeline] = useState<WalletTimelineWallet | null>(null);
+  const [walletTimeline, setWalletTimeline] = useState<WalletTimelineWallet | null>(() => {
+    const saved = readMemory<{ open?: boolean; wallet?: WalletTimelineWallet }>(`walletTimeline:${location.pathname}`);
+    return saved?.open ? (saved.wallet || 'all') : null;
+  });
 
   React.useEffect(() => {
     if (appPendingReturnSaleId) {
@@ -124,8 +129,8 @@ export function TransactionsManager() {
     }
   }, [appPendingReturnSaleId, appSales]);
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const [ITEMS_PER_PAGE, setPageSize] = useState(15);
+  const [currentPage, setCurrentPage] = useSessionState('tx:currentPage', 1);
+  const [ITEMS_PER_PAGE, setPageSize] = useSessionState('tx:pageSize', 15);
 
   React.useEffect(() => {
     if (appPendingSearch) {

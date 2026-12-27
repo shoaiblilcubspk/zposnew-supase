@@ -2,7 +2,8 @@
  * Wallet Timeline — who moved money IN/OUT of which wallet, when, for what and with which
  * reference/user. Mirrors product Movement History; all history is paginated (shared UI).
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Modal } from '../../shared/ui/Modal';
 import { Pagination } from '../../shared/ui';
 import { formatCurrency } from '../../lib/currencies';
@@ -11,6 +12,7 @@ import { buildWalletTimeline, type WalletTimelineWallet } from '../../lib/wallet
 import { TransactionDetailModal } from './TransactionDetailModal';
 import { ReceiptPrint } from '../pos/ReceiptPrint';
 import { getSaleById } from '../../lib/services/sales/salesRepository';
+import { readMemory, writeMemory, removeMemory } from '../../shared/navigation/navigationMemory';
 
 const WALLETS: Array<{ id: WalletTimelineWallet; label: string }> = [
   { id: 'all', label: 'All' },
@@ -39,12 +41,21 @@ export function WalletTimelineModal({
   onClose, initialWallet = 'all', transactions, expenses, payments, startTs, endTs, currency,
   users, customers, suppliers,
 }: Props) {
-  const [wallet, setWallet] = useState<WalletTimelineWallet>(initialWallet);
-  const [direction, setDirection] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
+  const location = useLocation();
+  const memoryKey = `walletTimeline:${location.pathname}`;
+  const saved = readMemory<{ open?: boolean; wallet?: WalletTimelineWallet; direction?: 'ALL' | 'IN' | 'OUT'; search?: string; page?: number }>(memoryKey);
+  const [wallet, setWallet] = useState<WalletTimelineWallet>(saved?.wallet || initialWallet);
+  const [direction, setDirection] = useState<'ALL' | 'IN' | 'OUT'>(saved?.direction || 'ALL');
+  const [search, setSearch] = useState(saved?.search || '');
+  const [page, setPage] = useState(saved?.page || 1);
   const [selectedSale, setSelectedSale] = useState<any | null>(null);
   const [reprintSale, setReprintSale] = useState<any | null>(null);
+
+  useEffect(() => {
+    writeMemory(memoryKey, { open: true, wallet, direction, search, page });
+  }, [memoryKey, wallet, direction, search, page]);
+
+  const handleClose = () => { removeMemory(memoryKey); onClose(); };
 
   const allEntries = useMemo(() => buildWalletTimeline({
     transactions, expenses, payments, startTs, endTs, lookup: { users, customers, suppliers },
@@ -76,7 +87,7 @@ export function WalletTimelineModal({
     <>
     <Modal
       isOpen
-      onClose={onClose}
+      onClose={handleClose}
       title="Wallet Timeline"
       subtitle={`Money IN / OUT per wallet • ${filtered.length} movements`}
       maxWidth="xl"

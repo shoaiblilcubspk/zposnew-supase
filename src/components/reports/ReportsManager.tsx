@@ -16,10 +16,12 @@ import { ReportHeader } from './shared/ReportHeader';
 import { useReportsData } from './useReportsData';
 import { WalletTimelineModal } from '../transactions/WalletTimelineModal';
 import type { WalletTimelineWallet } from '../../lib/walletTimeline';
-import { useParams } from 'react-router-dom';
+import { readMemory } from '../../shared/navigation/navigationMemory';
+import { useLocation, useParams } from 'react-router-dom';
 
 export function ReportsManager() {
   const { subTab } = useParams();
+  const location = useLocation();
 
   const validReportTypes = ['sales', 'inventory', 'customers', 'expenses', 'financial', 'suppliers', 'salesmen'] as const;
   type ReportType = typeof validReportTypes[number];
@@ -41,7 +43,10 @@ export function ReportsManager() {
   } = data;
 
   const [isRendered, setIsRendered] = useState(false);
-  const [walletTimeline, setWalletTimeline] = useState<WalletTimelineWallet | null>(null);
+  const [walletTimeline, setWalletTimeline] = useState<WalletTimelineWallet | null>(() => {
+    const saved = readMemory<{ open?: boolean; wallet?: WalletTimelineWallet }>(`walletTimeline:${location.pathname}`);
+    return saved?.open ? (saved.wallet || 'all') : null;
+  });
   useEffect(() => {
     const timer = setTimeout(() => setIsRendered(true), 150);
     return () => clearTimeout(timer);

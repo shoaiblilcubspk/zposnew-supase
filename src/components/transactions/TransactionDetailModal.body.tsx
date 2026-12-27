@@ -1,6 +1,6 @@
 import { useAppStore, useCustomersStore, useProductsStore, useSalesStore, useSettingsStore, useUsersStore } from '../../stores';
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronLeft, RotateCcw, Edit, UserCheck, Tag } from 'lucide-react';
 import { formatAppDate, formatAppTime } from '../../lib/dateUtils';
 import { formatCurrency } from '../../lib/currencies';
@@ -31,6 +31,7 @@ interface TransactionDetailModalProps {
 
 export function TransactionDetailModal({ transaction, allTransactions, onNavigate, onClose, onReprint, onBack }: TransactionDetailModalProps) {
   const detailNavigate = useNavigate();
+  const currentLocation = useLocation();
   const appSettings = useSettingsStore(s => s.settings);
   const appSales = useSalesStore(s => s.sales);
   const appCustomers = useCustomersStore(s => s.customers);
@@ -259,7 +260,7 @@ export function TransactionDetailModal({ transaction, allTransactions, onNavigat
             profile={profile}
             transactionId={currentSale.id}
             onNavigateToProduct={(productId, fromSale) => {
-              detailNavigate('/inventory/products', { state: { productId, fromSale } });
+              detailNavigate('/inventory/products', { state: { productId, fromSale, returnPath: currentLocation.pathname + currentLocation.search } });
               onClose();
             }}
           />

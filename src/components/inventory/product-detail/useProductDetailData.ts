@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { Product } from '../../../types';
 import { productToppingsService } from '../../../lib/services';
 import { getProductStockHistory } from '../../../lib/services/inventory/inventoryLedgerRepository';
+import { useSessionState } from '../../../shared/navigation/navigationMemory';
 
 export function useProductDetailData(
   product: Product,
@@ -27,8 +28,8 @@ export function useProductDetailData(
     recordAsSupplierBill: true
   });
   const [isCompressing, setIsCompressing] = useState(false);
-  const [filterType, setFilterType] = useState<'ALL' | 'IN' | 'OUT' | 'ADJUST' | 'RETURN'>('ALL');
-  const [historyPage, setHistoryPage] = useState(1);
+  const [filterType, setFilterType] = useSessionState<'ALL' | 'IN' | 'OUT' | 'ADJUST' | 'RETURN'>(`productHistory:${product.id}:filterType`, 'ALL');
+  const [historyPage, setHistoryPage] = useSessionState(`productHistory:${product.id}:page`, 1);
   const [showMediaLibrary, setShowMediaLibrary] = useState(false);
   const [showBatchStockIn, setShowBatchStockIn] = useState(false);
   const [showScanner, setShowScanner] = useState(false);

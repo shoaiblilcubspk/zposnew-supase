@@ -57,6 +57,10 @@ export function InventoryManager() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [showBarcodeGenerator, setShowBarcodeGenerator] = useState(() => localStorage.getItem('barcode_show_generator') === 'true');
   const [viewingSale, setViewingSale] = useState<any | null>(null);
+  const [productReturnPath, setProductReturnPath] = useState<string | null>(() => {
+    const s = location.state as { returnPath?: string } | null;
+    return s?.returnPath || null;
+  });
 
   const detailId = searchParams.get('detail');
   const editId = searchParams.get('edit');
@@ -93,8 +97,10 @@ export function InventoryManager() {
   }, [showBarcodeGenerator]);
 
   useEffect(() => {
-    const navState = location.state as { productId?: string; fromSale?: string } | null;
-    if (navState?.productId) {
+    const navState = location.state as { productId?: string; fromSale?: string; returnPath?: string } | null;
+    if (!navState) return;
+    if (navState.returnPath) setProductReturnPath(navState.returnPath);
+    if (navState.productId) {
       setSearchParams({ detail: navState.productId });
       window.history.replaceState({}, document.title);
     }
@@ -151,6 +157,14 @@ export function InventoryManager() {
           <ProductDetailHub
             product={freshProduct}
             onBack={() => {
+              if (productReturnPath) {
+                const dest = productReturnPath;
+                setProductReturnPath(null);
+                setDetailProduct(null);
+                setSearchParams({});
+                navigate(dest);
+                return;
+              }
               setDetailProduct(null);
               setSearchParams({});
               const navState = location.state as { fromSale?: string } | null;
