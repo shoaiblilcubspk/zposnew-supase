@@ -41,7 +41,7 @@ export function GridControls({
   return (
     <div className="p-1 lg:p-6 border-b border-gray-100 dark:border-white/5 bg-white dark:bg-app transition-colors">
       <div className="flex flex-col xl:flex-row gap-3 xl:gap-4 xl:items-center">
-        <div className="flex-1 xl:flex-none xl:w-[380px] flex items-center gap-1.5 lg:gap-2.5 w-full min-w-[280px] sm:min-w-[340px]">
+        <div className="flex-1 xl:flex-none xl:w-[380px] flex items-center gap-1.5 lg:gap-2.5 w-full min-w-0">
           <div className="relative flex-1">
             <Search className="absolute left-3 lg:left-4 top-1/2 transform -translate-y-1/2 text-gray-400 h-3.5 w-3.5 lg:h-4 lg:w-4" />
             <input

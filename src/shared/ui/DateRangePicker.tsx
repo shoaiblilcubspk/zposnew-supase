@@ -44,8 +44,8 @@ export function DateRangePicker({
   const isCustom = preset === 'custom';
 
   return (
-    <div className={cn('flex flex-col sm:flex-row items-stretch sm:items-center gap-3', className)}>
-      <div className="flex-1 sm:flex-none sm:min-w-[200px]">
+    <div className={cn('flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0', className)}>
+      <div className="min-w-0 w-full sm:flex-1">
         <SearchableSelect
           label={label}
           options={presets}

@@ -10,27 +10,33 @@
     }
   },
   "agents": {
-    "title": {
-      "model": "agentrouter-responses/deepseek-v4.1-flash"
+    "title": {},
+    "summary": {},
+    "compaction": {},
+    "build": {
+      "steps": 24
     },
-    "summary": {
-      "model": "agentrouter-responses/deepseek-v4.1-flash"
+    "plan": {
+      "steps": 12
     },
-    "compaction": {
-      "model": "agentrouter-responses/deepseek-v4.1-flash"
+    "general": {
+      "steps": 15
+    },
+    "explore": {
+      "steps": 8
     }
   },
   "compaction": {
     "auto": true,
     "background": false,
     "keep": {
-      "tokens": 8000
+      "tokens": 2000
     },
-    "buffer": "20%"
+    "buffer": "30%"
   },
   "tool_output": {
-    "max_lines": 400,
-    "max_bytes": 20000
+    "max_lines": 80,
+    "max_bytes": 6000
   },
   "media": {
     "image": {
@@ -218,6 +224,13 @@
       "action": "shell",
       "resource": "supabase migration *",
       "effect": "ask"
+    },
+    {
+      "action": "subagent",
+      "resource": "*",
+      "effect": "deny"
     }
-  ]
+  ],
+  "default_agent": "build",
+  "warming": false
 }

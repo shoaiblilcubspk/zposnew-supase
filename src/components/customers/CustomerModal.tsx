@@ -123,7 +123,7 @@ export function CustomerModal({ isOpen, onClose, customer }: CustomerModalProps)
         loading={isSubmitting}
         icon={<Save className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />}
         onClick={handleSubmit}
-        className="flex-1 sm:flex-none sm:min-w-[240px]"
+        className="flex-1 sm:flex-none sm:min-w-[180px] whitespace-nowrap"
       >
         {customer ? "UPDATE CUSTOMER" : "ADD CUSTOMER"}
       </Button>

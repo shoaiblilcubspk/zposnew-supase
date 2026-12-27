@@ -426,7 +426,20 @@ export async function updateProduct(
 }
 
 export async function deleteProduct(id: string, _userId?: string): Promise<void> {
+  let hashes: string[] = [];
+  try {
+    const rows = await localQuery<{ image_hash: string }>(
+      `SELECT image_hash FROM products WHERE id = ? AND image_hash IS NOT NULL
+       UNION
+       SELECT image_hash FROM product_images WHERE product_id = ? AND image_hash IS NOT NULL;`,
+      [id, id]
+    );
+    hashes = Array.from(new Set((rows || []).map((r) => r.image_hash).filter((h) => isImageHash(h))));
+  } catch {}
   await softDeleteRow('products', id, 'active');
+  for (const hash of hashes) {
+    try { await deleteOrphanImage(hash); } catch {}
+  }
 }
 
 export { bulkDeleteProducts, bulkUpdateProducts } from './productBulkOps';
