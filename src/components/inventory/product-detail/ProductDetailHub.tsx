@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { StickyFormFooter } from '../../../shared/ui/StickyFormFooter';
 import { BatchStockInSystem } from '../BatchStockInSystem';
 import { TransactionDetailModal } from '../../transactions/TransactionDetailModal';
@@ -19,12 +19,15 @@ export function ProductDetailHub(props: ProductDetailHubProps) {
     handleSave, isUpdating, isEditMode, setIsEditMode,
   } = d;
 
+  const reopenedSaleRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!props.reopenSaleId) return;
+    if (!props.reopenSaleId || reopenedSaleRef.current === String(props.reopenSaleId)) return;
     let active = true;
     const local = (productSales || []).find((s: any) => String(s.id) === String(props.reopenSaleId));
-    if (local) { setSelectedSale(local); return; }
-    void getSaleById(props.reopenSaleId).then((sale) => { if (active && sale) setSelectedSale(sale); });
+    if (local) { reopenedSaleRef.current = String(props.reopenSaleId); setSelectedSale(local); return; }
+    void getSaleById(props.reopenSaleId).then((sale) => {
+      if (active && sale) { reopenedSaleRef.current = String(props.reopenSaleId); setSelectedSale(sale); }
+    });
     return () => { active = false; };
   }, [props.reopenSaleId, productSales]);
 

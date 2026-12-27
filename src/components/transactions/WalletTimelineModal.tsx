@@ -51,14 +51,26 @@ export function WalletTimelineModal({
   const [page, setPage] = useState(saved?.page || 1);
   const [selectedSale, setSelectedSale] = useState<any | null>(null);
   const [reprintSale, setReprintSale] = useState<any | null>(null);
+  const restoredSaleRef = React.useRef<string | null>(null);
 
   useEffect(() => {
     const wantId = initialSaleId || saved?.selectedSaleId;
-    if (!wantId) return;
+    if (!wantId || restoredSaleRef.current === String(wantId)) return;
     let active = true;
     const local = (transactions || []).find((s) => String(s.id) === String(wantId));
-    if (local) { setSelectedSale(local); return; }
-    void getSaleById(wantId).then((sale) => { if (active && sale) setSelectedSale(sale); });
+    if (local) {
+      restoredSaleRef.current = String(wantId);
+      setSelectedSale(local);
+      try { window.history.replaceState({ ...(window.history.state || {}), usr: null }, ''); } catch {}
+      return;
+    }
+    void getSaleById(wantId).then((sale) => {
+      if (active && sale) {
+        restoredSaleRef.current = String(wantId);
+        setSelectedSale(sale);
+        try { window.history.replaceState({ ...(window.history.state || {}), usr: null }, ''); } catch {}
+      }
+    });
     return () => { active = false; };
   }, [initialSaleId, transactions]);
 

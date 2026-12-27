@@ -39,6 +39,7 @@ export function SearchableSelect({
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({});
+  const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -84,6 +85,7 @@ export function SearchableSelect({
   }, [filteredOptions.length, align]);
 
   const openDropdown = useCallback(() => {
+    setActiveIndex(-1);
     setIsOpen(true);
     positionDropdown();
   }, [positionDropdown]);
@@ -91,6 +93,7 @@ export function SearchableSelect({
   const closeDropdown = useCallback(() => {
     setIsOpen(false);
     setSearch('');
+    setActiveIndex(-1);
   }, []);
 
   const handleClickOutside = useCallback((event: MouseEvent) => {
@@ -105,6 +108,41 @@ export function SearchableSelect({
   const handleEscape = useCallback((e: KeyboardEvent) => {
     if (e.key === 'Escape') closeDropdown();
   }, [closeDropdown]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (activeIndex >= filteredOptions.length) setActiveIndex(filteredOptions.length - 1);
+  }, [isOpen, filteredOptions.length, activeIndex]);
+
+  useEffect(() => {
+    if (!isOpen || activeIndex < 0) return;
+    document.getElementById(`searchable-option-${activeIndex}`)?.scrollIntoView({ block: 'nearest' });
+  }, [isOpen, activeIndex]);
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!filteredOptions.length) return;
+      const next = activeIndex < 0 ? 0 : Math.min(activeIndex + 1, filteredOptions.length - 1);
+      setActiveIndex(next);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!filteredOptions.length) return;
+      const prev = activeIndex <= 0 ? 0 : activeIndex - 1;
+      setActiveIndex(prev);
+    } else if (e.key === 'Home') {
+      e.preventDefault(); setActiveIndex(0);
+    } else if (e.key === 'End') {
+      e.preventDefault(); setActiveIndex(Math.max(0, filteredOptions.length - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const option = filteredOptions[activeIndex] || filteredOptions[0];
+      if (option) { onChange(option.id); closeDropdown(); }
+      else if (onAddNew && search.trim()) { onAddNew(search); closeDropdown(); }
+    } else if (e.key === 'Tab') {
+      closeDropdown();
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -132,6 +170,7 @@ export function SearchableSelect({
         ref={triggerRef}
         type="button"
         onClick={() => isOpen ? closeDropdown() : openDropdown()}
+        onKeyDown={(e) => { if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); if (!isOpen) openDropdown(); } }}
         className={`flex items-center gap-2 px-3 h-9 bg-white dark:bg-surface rounded-md border transition-colors w-full text-left shadow-none ${
           required && !value ? 'border-rose-500/50' : 'border-neutral-200 dark:border-white/[0.08] hover:border-neutral-300 dark:hover:border-white/20'
         }`}
@@ -160,8 +199,10 @@ export function SearchableSelect({
                 ref={searchInputRef}
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); setActiveIndex(0); }}
+                onKeyDown={handleInputKeyDown}
                 placeholder={placeholder}
+                aria-activedescendant={activeIndex >= 0 ? `searchable-option-${activeIndex}` : undefined}
                 className="w-full h-9 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-white/[0.08] rounded pl-8 pr-2.5 text-[13.5px] sm:text-[14px] font-medium text-neutral-900 dark:text-neutral-100 focus:border-primary focus:outline-none transition-colors"
               />
             </div>
@@ -172,12 +213,16 @@ export function SearchableSelect({
                 {filteredOptions.map((option, index) => (
                   <button
                     key={option.id || `opt-${index}`}
+                    id={`searchable-option-${index}`}
+                    onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => {
                       onChange(option.id);
                       closeDropdown();
                     }}
                     className={`w-full text-left px-3 h-9 rounded-md flex items-center gap-2 transition-colors text-[13.5px] sm:text-[14px] ${
-                      value === option.id
+                      activeIndex === index
+                        ? 'bg-neutral-100 dark:bg-white/[0.08] text-neutral-900 dark:text-white font-bold'
+                        : value === option.id
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-bold'
                         : 'text-neutral-900 dark:text-neutral-100 font-semibold hover:bg-neutral-100 dark:hover:bg-surface-hover'
                     }`}

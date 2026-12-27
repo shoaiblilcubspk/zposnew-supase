@@ -9,6 +9,7 @@ import { Button, RealIcon, ScrollableTabBar } from '../../shared/ui';
 import { INVENTORY_TABS } from '../../shared/navigation/tabRegistry';
 import { SkeletonLoader } from '../../shared/ui/SkeletonLoader';
 import { MediaLibrary } from '../../shared/MediaLibrary';
+import { popReturnPoint } from '../../shared/navigation/navigationMemory';
 import { ReceiptPrint } from '../pos/ReceiptPrint';
 
 import { ProductDetailHub } from './ProductDetailHub';
@@ -57,10 +58,7 @@ export function InventoryManager() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [showBarcodeGenerator, setShowBarcodeGenerator] = useState(() => localStorage.getItem('barcode_show_generator') === 'true');
   const [viewingSale, setViewingSale] = useState<any | null>(null);
-  const [productReturnContext, setProductReturnContext] = useState<{ path: string; reopenSaleId?: string } | null>(() => {
-    const s = location.state as { returnPath?: string; reopenSaleId?: string } | null;
-    return s?.returnPath ? { path: s.returnPath, reopenSaleId: s.reopenSaleId } : null;
-  });
+  const [productDrilldown, setProductDrilldown] = useState<boolean>(() => Boolean((location.state as any)?.fromDrilldown));
   const [productReopenSaleId, setProductReopenSaleId] = useState<string | null>(() => (location.state as any)?.reopenSaleId || null);
 
   const detailId = searchParams.get('detail');
@@ -98,13 +96,13 @@ export function InventoryManager() {
   }, [showBarcodeGenerator]);
 
   useEffect(() => {
-    const navState = location.state as { productId?: string; fromSale?: string; returnPath?: string; reopenSaleId?: string } | null;
+    const navState = location.state as { productId?: string; fromSale?: string; reopenSaleId?: string; fromDrilldown?: boolean } | null;
     if (!navState) return;
     if (navState.reopenSaleId) setProductReopenSaleId(navState.reopenSaleId);
-    if (navState.returnPath) setProductReturnContext({ path: navState.returnPath, reopenSaleId: navState.reopenSaleId });
+    if (navState.fromDrilldown) setProductDrilldown(true);
     if (navState.productId) {
       setSearchParams({ detail: navState.productId });
-      window.history.replaceState({}, document.title);
+      window.history.replaceState({ ...(window.history.state || {}), usr: null }, '');
     }
   }, [location.state, setSearchParams]);
 
@@ -160,13 +158,15 @@ export function InventoryManager() {
             product={freshProduct}
             reopenSaleId={productReopenSaleId}
             onBack={() => {
-              if (productReturnContext) {
-                const dest = productReturnContext;
-                setProductReturnContext(null);
-                setDetailProduct(null);
-                setSearchParams({});
-                navigate(dest.path, { state: dest.reopenSaleId ? { reopenSaleId: dest.reopenSaleId } : undefined });
-                return;
+              if (productDrilldown) {
+                const point = popReturnPoint();
+                if (point?.path) {
+                  setProductDrilldown(false);
+                  setDetailProduct(null);
+                  setSearchParams({});
+                  navigate(point.path, point.state ? { state: point.state } : undefined);
+                  return;
+                }
               }
               setDetailProduct(null);
               setSearchParams({});

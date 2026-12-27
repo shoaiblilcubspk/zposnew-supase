@@ -19,6 +19,7 @@ import { getSaleById } from '../../lib/services/sales/salesRepository';
 
 import { TransactionDetailFooter } from './TransactionDetailModal.footer';
 import { getCurrentActor } from '../../lib/auth/actor';
+import { pushReturnPoint } from '../../shared/navigation/navigationMemory';
 
 interface TransactionDetailModalProps {
   transaction: Sale;
@@ -114,6 +115,18 @@ export function TransactionDetailModal({ transaction, allTransactions, onNavigat
 
   const handlePrev = () => hasPrev && onNavigate(allTransactions[currentIndex - 1]);
   const handleNext = () => hasNext && onNavigate(allTransactions[currentIndex + 1]);
+
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      if (typing || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'ArrowLeft' && hasPrev) { e.preventDefault(); handlePrev(); }
+      else if (e.key === 'ArrowRight' && hasNext) { e.preventDefault(); handleNext(); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hasPrev, hasNext, currentIndex, allTransactions, onNavigate]);
 
   const invoiceDisplay = (transaction.invoiceNumber || transaction.receiptNumber || 'N/A').replace(/^undefined-/i, 'INV-');
 
@@ -260,7 +273,11 @@ export function TransactionDetailModal({ transaction, allTransactions, onNavigat
             profile={profile}
             transactionId={currentSale.id}
             onNavigateToProduct={(productId, fromSale) => {
-              detailNavigate('/inventory/products', { state: { productId, fromSale, returnPath: currentLocation.pathname + currentLocation.search, reopenSaleId: transaction.id } });
+              pushReturnPoint({
+                path: currentLocation.pathname + currentLocation.search,
+                state: { reopenSaleId: transaction.id, fromDrilldown: true },
+              });
+              detailNavigate('/inventory/products', { state: { productId, fromSale, fromDrilldown: true } });
               onClose();
             }}
           />

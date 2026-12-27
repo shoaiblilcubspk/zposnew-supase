@@ -25,7 +25,7 @@
 * **Ultra-Compact Sync Status Pill:** Header sync widget footprint `< 60px` (`[🟢 Local]` or `[🟢 Local 7]`) with full diagnostics on click/hover to preserve maximum navigation space.
 * **Tight Radiuses:** `rounded` (4px) on inputs, buttons, and badges; `rounded-md` (6px) on cards and panels. Fluffy `rounded-2xl`, `rounded-3xl`, and `rounded-[2rem]` are strictly prohibited.
 * **Fixed View-Mode Switchers (MANDATORY):** Mode switches (e.g. Stock Timeline / Procurement) and their primary action stay in one fixed shared header row across modes — never jump positions when switching views.
-* **Navigation Memory (MANDATORY SHARED RULE):** Every drill-down/back flow preserves the previous route + filters + pagination + open timeline/modal state via `src/shared/navigation/navigationMemory.ts` (`useSessionState` / `readMemory`). Back from a product opened inside a sale/timeline modal must return to the exact previous timeline/filter/page **and reopen the same invoice/detail modal** — never reset to a default list or lose the user's place.
+* **Navigation Memory (MANDATORY SHARED RULE):** Every drill-down/back flow preserves the previous route + filters + pagination + open timeline/modal state via `src/shared/navigation/navigationMemory.ts` (`useSessionState` / `readMemory`). Back from a product opened inside a sale/timeline modal must pop the full LIFO navigation return stack (any number of drill-down steps) and return to the exact previous route/timeline/filter/page **and reopen the same invoice/detail modal** — never auto-reopen a different invoice or reset to a default list.
 * **Focus-Visible (MANDATORY SHARED RULE):** Every interactive tab/filter/button/input/card shows a consistent emerald `:focus-visible` outline globally (`src/styles/base.css`); never remove focus outline without replacement.
 * **Click-Response & Click-Origin Modals (MANDATORY SHARED RULE):** All shared `Button`s and `.click-respond` / `[data-click-respond]` elements use the global tactile spring press + coordinate ripple (`src/shared/ui/clickOrigin.ts` + `src/styles/base.css`). Every `Modal` (`src/shared/ui/Modal.tsx`) and `DialogProvider` (`src/shared/ui/DialogProvider.tsx`) animates out from the exact `(clientX, clientY)` click origin (`cubic-bezier(0.16, 1, 0.3, 1)`).
 * **100% Zero-Refresh Reactivity (0ms Screen Updates):** Tamam POS operations (Sales, Deletions, Restock, Adjustments, Wallets, Badges, Expenses, Payments, Ledger) ko 100% reactive hona lazmi hai — yani jo action hua, wo 0 millisecond me screen par reflect ho bina kisi refresh ke. Native desktop (EXE/DMG) aur mobile apps me refresh ka concept nahi hota. Disconnected static cache snapshots and manual refresh dependencies are strictly banned.
@@ -438,7 +438,10 @@ always:
 - `F2`: Focus POS product search bar.
 - `F8`: Open payment tender modal.
 - `Esc`: Close open modal, popover, or drawer.
-- `Enter`: Confirm safe dialogs.
+- `Enter`: Confirm safe dialogs / select highlighted dropdown option.
+- `ArrowLeft / ArrowRight`: Previous / next invoice in Sale Breakdown modal and previous / next page in shared Pagination.
+- `ArrowUp / ArrowDown`: Navigate options in every shared `SearchableSelect` (Enter selects, Esc closes, Tab closes).
+- All shortcut handlers must ignore typing targets (`INPUT`, `TEXTAREA`, `SELECT`, `contentEditable`) so typing never triggers actions.
 - Keycap hints (`<kbd>`) rendered directly inside buttons and search inputs.
 
 ---

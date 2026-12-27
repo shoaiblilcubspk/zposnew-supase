@@ -44,6 +44,8 @@ export function removeMemory(key: string): void {
 export interface ReturnPoint {
   path: string;
   label?: string;
+  /** Router state to restore (e.g. reopen the exact invoice/detail modal). */
+  state?: Record<string, any>;
 }
 
 /** Push a return destination before drilling into another screen (LIFO stack). */

@@ -119,10 +119,16 @@ export function TransactionsManager() {
     return saved?.open ? (saved.wallet || 'all') : null;
   });
   const reopenSaleId = (location.state as any)?.reopenSaleId || null;
+  const reopenConsumedRef = React.useRef<string | null>(null);
   useEffect(() => {
     if (!reopenSaleId || walletTimeline) return;
+    if (reopenConsumedRef.current === reopenSaleId) return;
     const sale = (appSales || []).find((s: any) => String(s.id) === String(reopenSaleId));
-    if (sale) setSelectedTransaction(sale);
+    if (sale) {
+      reopenConsumedRef.current = reopenSaleId;
+      setSelectedTransaction(sale);
+      try { window.history.replaceState({ ...(window.history.state || {}), usr: null }, ''); } catch {}
+    }
   }, [reopenSaleId, walletTimeline, appSales]);
 
   React.useEffect(() => {

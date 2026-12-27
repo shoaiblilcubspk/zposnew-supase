@@ -94,6 +94,10 @@ export function Pagination({
       <nav
         className="flex items-center gap-1 select-none"
         aria-label="Pagination"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft' && page > 1) { e.preventDefault(); onPageChange(page - 1); }
+          else if (e.key === 'ArrowRight' && page < totalPages) { e.preventDefault(); onPageChange(page + 1); }
+        }}
       >
         <button
           type="button"
