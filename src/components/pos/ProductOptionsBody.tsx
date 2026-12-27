@@ -60,19 +60,47 @@ function VariantOptionsSelector({
     const wanted = `${dimName}: ${option}`;
     return variantData.some((vd) => {
       const vdRecord = vd as unknown as Record<string, unknown>;
-      const thisValue = vdRecord[`option${dimIndex + 1}`];
-      if (thisValue !== wanted) return false;
+      const thisValue = String(vdRecord[`option${dimIndex + 1}`] || '');
+      if (thisValue !== wanted && !thisValue.endsWith(`: ${option}`)) return false;
       for (let i = 0; i < dims.length; i++) {
         if (i === dimIndex) continue;
         const otherSelected = selectedVariants[dims[i].name];
         if (!otherSelected) continue;
         const otherWanted = `${dims[i].name}: ${otherSelected}`;
-        if (vdRecord[`option${i + 1}`] !== otherWanted) return false;
+        const ov = String(vdRecord[`option${i + 1}`] || '');
+        if (ov !== otherWanted && !ov.endsWith(`: ${otherSelected}`)) return false;
       }
-      if (vd.trackInventory && (vd.stock ?? 0) <= 0) return false;
+      if (vd.active === false) return false;
+      if (!product.isService && (vd.stock ?? 0) <= 0) return false;
       return true;
     });
   };
+
+  const optionMeta = (dimIndex: number, dimName: string, option: string): { hex?: string; imageUrl?: string } => {
+    const wanted = `${dimName}: ${option}`;
+    const matches = variantData.filter((vd) => {
+      const r = vd as unknown as Record<string, unknown>;
+      const v = String(r[`option${dimIndex + 1}`] || '');
+      return v === wanted || v.endsWith(`: ${option}`);
+    });
+    const withImg = matches.find((m) => m.imageUrl);
+    const withHex = matches.find((m) => m.colorHex);
+    return { hex: withHex?.colorHex || undefined, imageUrl: withImg?.imageUrl || undefined };
+  };
+
+  // Selected variant preview (mirrors storefront PDP summary)
+  const selectedLabels = dims.map((d) => selectedVariants[d.name] ? `${d.name}: ${selectedVariants[d.name]}` : '').filter(Boolean);
+  const selectedRow = selectedLabels.length === dims.length && variantData.length > 0
+    ? variantData.find((vd) => {
+        const r = vd as unknown as Record<string, unknown>;
+        return dims.every((d, i) => {
+          const label = `${d.name}: ${selectedVariants[d.name]}`;
+          const v = String(r[`option${i + 1}`] || '');
+          return v === label || v.endsWith(`: ${selectedVariants[d.name]}`);
+        });
+      })
+    : undefined;
+  const previewImage = selectedRow?.imageUrl || product.image;
 
   const choose = (dimName: string, option: string) => {
     if (selectedVariants[dimName] === option) return;
@@ -89,6 +117,20 @@ function VariantOptionsSelector({
           {dims.map((d) => selectedVariants[d.name]).filter(Boolean).join(' / ') || 'Choose variant'}
         </span>
       </div>
+
+      {(previewImage || selectedRow) && (
+        <div className="flex items-center gap-3 rounded-lg border border-neutral-200 dark:border-white/[0.08] p-2.5 bg-neutral-50/60 dark:bg-white/[0.02]">
+          {previewImage && (
+            <img src={previewImage} alt={selectedRow?.cardTitle || product.name} className="w-14 h-14 rounded-md object-cover border border-neutral-200 dark:border-white/10 shrink-0" />
+          )}
+          <div className="min-w-0">
+            <div className="text-[12px] font-semibold text-neutral-900 dark:text-white truncate">{selectedRow?.cardTitle || selectedLabels.join(' / ') || product.name}</div>
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              {selectedRow ? `${(selectedRow.stock ?? 0) > 0 ? `${selectedRow.stock} in stock` : 'Out of stock'} · Rs ${(selectedRow.priceOverride ?? product.price).toLocaleString()}` : 'Select options to preview'}
+            </div>
+          </div>
+        </div>
+      )}
 
       {dims.map((variant: ProductVariant, dimIndex: number) => {
         const colorMode = isColorDimension(variant.name, variant.options);
@@ -110,7 +152,38 @@ function VariantOptionsSelector({
               {variant.options.map((opt) => {
                 const isSelected = selected === opt;
                 const available = optionAvailability(dimIndex, variant.name, opt);
-                const hex = colorMode ? swatchColorFor(opt) : null;
+                const m = optionMeta(dimIndex, variant.name, opt);
+                const hex = colorMode ? (m.hex || swatchColorFor(opt)) : null;
+
+                if (colorMode && m.imageUrl) {
+                  const isLightImg = false;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      title={opt}
+                      aria-label={`${variant.name}: ${opt}${available ? '' : ' (out of stock)'}`}
+                      aria-pressed={isSelected}
+                      disabled={!available && !isSelected}
+                      onClick={() => choose(variant.name, opt)}
+                      className={`click-respond cursor-pointer relative h-10 w-10 shrink-0 rounded-full border-2 overflow-hidden transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                        isSelected ? 'scale-110 border-emerald-600 shadow-md ring-2 ring-emerald-500/25' : isLightImg ? 'border-neutral-300 dark:border-white/20 hover:scale-105' : 'border-white/70 dark:border-white/20 hover:scale-105'
+                      } ${!available && !isSelected ? 'opacity-40' : ''}`}
+                    >
+                      <img src={m.imageUrl} alt={opt} className="w-full h-full object-cover" />
+                      {isSelected && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                          <svg className="h-4 w-4 text-white drop-shadow" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>
+                        </span>
+                      )}
+                      {!available && !isSelected && (
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden rounded-full">
+                          <span className="h-[1.5px] w-[140%] -rotate-45 bg-red-500/80" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                }
 
                 if (colorMode && hex) {
                   const isLight = ['#f9fafb', '#fffff0', '#f5f0e1', '#fde68a', '#ffffff', '#d8c3a5', '#c3b091', '#d2b48c', '#a7f3d0', '#c4b5fd'].includes(hex);

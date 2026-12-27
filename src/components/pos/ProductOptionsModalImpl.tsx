@@ -1,5 +1,6 @@
 import { useProductsStore, useSettingsStore } from '../../stores';
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { localQuery } from '../../data';
 import { Product, CartAddonItem } from '../../types';
 import { Modal } from '../../shared/ui/Modal';
 import { useAddonQuantity } from './useAddonQuantity';
@@ -27,6 +28,92 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
   const [selectedVariationChildId, setSelectedVariationChildId] = useState<string>('');
   const [addonItems, setAddonItems] = useState<CartAddonItem[]>([]);
   const [serialNumber, setSerialNumber] = useState('');
+  const [dbVariants, setDbVariants] = useState<Array<Record<string, unknown>>>([]);
+
+  useEffect(() => {
+    let active = true;
+    if (!isOpen || !product?.id) return;
+    (async () => {
+      try {
+        const rows = await localQuery<Record<string, unknown>>(
+          `SELECT * FROM product_variants WHERE product_id = ? AND (deleted_at IS NULL OR deleted_at = '') ORDER BY sort_order ASC;`,
+          [product.id]
+        );
+        if (active) setDbVariants(rows || []);
+      } catch { if (active) setDbVariants([]); }
+    })();
+    return () => { active = false; };
+  }, [isOpen, product?.id]);
+
+  // Enrich variantData with live product_variants fields (color_hex, image_url, stock, etc.)
+  const enrichedProduct = useMemo<Product>(() => {
+    const axes = product.variants || [];
+    const baseVd = [...(product.variantData || [])];
+    const findDb = (vd: any) => dbVariants.find((r) => String(r.id) === String(vd.id)) || dbVariants.find((r) => {
+      const size = String(r.size || '').trim().toLowerCase();
+      const color = String(r.color || '').trim().toLowerCase();
+      const mat = String(r.material || '').trim().toLowerCase();
+      const labels = [vd.option1, vd.option2, vd.option3].filter(Boolean).map((l: string) => l.toLowerCase());
+      const hasSize = !size || labels.some((l) => l.includes(size));
+      const hasColor = !color || labels.some((l) => l.includes(color));
+      const hasMat = !mat || labels.some((l) => l.includes(mat));
+      return hasSize && hasColor && hasMat;
+    });
+    let merged = baseVd.map((vd: any) => {
+      const row = findDb(vd);
+      if (!row) return vd;
+      return {
+        ...vd,
+        color: vd.color || row.color || vd.color,
+        colorHex: vd.colorHex || row.color_hex || undefined,
+        size: vd.size || row.size || undefined,
+        material: vd.material || row.material || undefined,
+        imageUrl: vd.imageUrl || row.image_url || undefined,
+        stock: row.stock !== undefined && row.stock !== null ? Number(row.stock) : vd.stock,
+        sku: vd.sku || row.sku || undefined,
+        barcode: vd.barcode || row.barcode || undefined,
+        priceOverride: vd.priceOverride ?? (row.retail_price !== null && row.retail_price !== undefined ? Number(row.retail_price) : undefined),
+        comparePrice: vd.comparePrice ?? (row.compare_price !== null && row.compare_price !== undefined ? Number(row.compare_price) : undefined),
+        cost: vd.cost ?? (row.cost_price !== null && row.cost_price !== undefined ? Number(row.cost_price) : undefined),
+        active: row.active === 0 ? false : (vd.active !== false),
+        showImageSwatch: row.show_image_swatch ? true : vd.showImageSwatch,
+      };
+    });
+    // If store-synced variants exist without variant_data_json, derive rows from product_variants.
+    if (merged.length === 0 && dbVariants.length > 0 && axes.length > 0) {
+      merged = dbVariants.map((row) => {
+        const vals = axes.map((ax, i) => {
+          const key = ax.name.trim().toLowerCase();
+          const val = key.includes('color') || key.includes('colour') ? row.color
+            : key.includes('size') || key.includes('age') ? row.size
+            : key.includes('material') ? row.material
+            : (row.custom_value || row[`option${i + 1}`]);
+          return val ? `${ax.name}: ${String(val)}` : '';
+        });
+        return {
+          id: String(row.id),
+          option1: vals[0] || String(row.name || 'Default'),
+          option2: vals[1] || undefined,
+          option3: vals[2] || undefined,
+          color: row.color ? String(row.color) : undefined,
+          colorHex: row.color_hex ? String(row.color_hex) : undefined,
+          size: row.size ? String(row.size) : undefined,
+          material: row.material ? String(row.material) : undefined,
+          imageUrl: row.image_url ? String(row.image_url) : undefined,
+          stock: Number(row.stock) || 0,
+          sku: row.sku ? String(row.sku) : undefined,
+          barcode: row.barcode ? String(row.barcode) : undefined,
+          priceOverride: row.retail_price !== null && row.retail_price !== undefined ? Number(row.retail_price) : undefined,
+          comparePrice: row.compare_price !== null && row.compare_price !== undefined ? Number(row.compare_price) : undefined,
+          cost: row.cost_price !== null && row.cost_price !== undefined ? Number(row.cost_price) : undefined,
+          cardTitle: row.name ? String(row.name) : undefined,
+          active: row.active !== 0,
+          showImageSwatch: Boolean(row.show_image_swatch),
+        };
+      });
+    }
+    return { ...product, variantData: merged };
+  }, [product, dbVariants]);
 
   const updateAddonQuantity = useAddonQuantity(appProducts, setAddonItems);
 
@@ -56,20 +143,27 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
 
     let selectedVariantId: string | undefined;
     let selectedVariantLabel: string | undefined;
-    if (variantString && product.variantData && product.variantData.length > 0 && product.productType !== 'variable') {
+    let matchedVariantImage: string | undefined;
+    if (variantString && enrichedProduct.variantData && enrichedProduct.variantData.length > 0 && product.productType !== 'variable') {
       const selectedParts = variantString.split(',').map(s => s.trim());
-      const matchingVariant = product.variantData.find(vd => {
+      const matchingVariant = enrichedProduct.variantData.find(vd => {
         let match = true;
         if (vd.option1 && !selectedParts.includes(vd.option1)) match = false;
         if (vd.option2 && !selectedParts.includes(vd.option2)) match = false;
+        if (vd.option3 && !selectedParts.includes(vd.option3)) match = false;
         return match;
       });
       if (matchingVariant) {
-        if (matchingVariant.trackInventory && (matchingVariant.stock ?? 0) <= 0) {
-          return;
-        }
+        if (matchingVariant.active === false) return;
+        if (!product.isService && (matchingVariant.stock ?? 0) <= 0) return;
         selectedVariantId = matchingVariant.id;
         selectedVariantLabel = matchingVariant.cardTitle || variantString;
+        matchedVariantImage = matchingVariant.imageUrl;
+        if (matchedVariantImage) {
+          overrideProduct = { ...(overrideProduct || product), image: matchedVariantImage };
+        } else if (matchingVariant.priceOverride !== undefined) {
+          overrideProduct = { ...(overrideProduct || product), price: matchingVariant.priceOverride };
+        }
       }
     }
 
@@ -111,12 +205,13 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
   if (product.productType === 'variable' && selectedVariationChildId) {
     const child = childVariations.find(c => c.id === selectedVariationChildId);
     if (child) basePrice = child.price;
-  } else if (variantString && product.variantData && product.variantData.length > 0) {
+  } else if (variantString && enrichedProduct.variantData && enrichedProduct.variantData.length > 0) {
     const selectedParts = variantString.split(',').map(s => s.trim());
-    matchingVariant = product.variantData.find(vd => {
+    matchingVariant = enrichedProduct.variantData.find(vd => {
       let match = true;
       if (vd.option1 && !selectedParts.includes(vd.option1)) match = false;
       if (vd.option2 && !selectedParts.includes(vd.option2)) match = false;
+      if (vd.option3 && !selectedParts.includes(vd.option3)) match = false;
       return match;
     });
 
@@ -131,8 +226,8 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
   });
 
   const isVariantOutOfStock = product.productType === 'variable'
-    ? (childVariations.find(c => c.id === selectedVariationChildId)?.trackInventory && (childVariations.find(c => c.id === selectedVariationChildId)?.stock ?? 0) <= 0)
-    : (matchingVariant?.trackInventory && (matchingVariant.stock ?? 0) <= 0);
+    ? Boolean(childVariations.find(c => c.id === selectedVariationChildId)?.trackInventory && (childVariations.find(c => c.id === selectedVariationChildId)?.stock ?? 0) <= 0)
+    : Boolean(matchingVariant && !product.isService && ((matchingVariant.stock ?? 0) <= 0 || matchingVariant.active === false));
 
   const footer = (
     <ProductOptionsFooter
@@ -155,7 +250,7 @@ export function ProductOptionsModal({ product, isOpen, onClose, onConfirm }: Pro
       footer={footer}
     >
       <ProductOptionsBody
-        product={product}
+        product={enrichedProduct}
         appProducts={appProducts}
         appSettings={appSettings}
         childVariations={childVariations}
