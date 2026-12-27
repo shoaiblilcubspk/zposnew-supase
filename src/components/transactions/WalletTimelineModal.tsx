@@ -138,7 +138,7 @@ export function WalletTimelineModal({
                     </td>
                   </tr>
                 ) : rows.map((e) => (
-                  <tr key={e.id} onClick={() => void openSale(e)} className={`border-b border-neutral-200/70 dark:border-white/[0.06] last:border-b-0 hover:bg-neutral-50 dark:hover:bg-white/[0.02] ${e.saleId ? 'cursor-pointer' : ''}`} title={e.saleId ? 'Open invoice' : undefined}>
+                  <tr key={e.id} onClick={() => void openSale(e)} className={`border-b border-neutral-200/70 dark:border-white/[0.06] last:border-b-0 hover:bg-neutral-50 dark:hover:bg-white/[0.02] ${e.saleId ? 'cursor-pointer click-respond active:scale-[0.99]' : ''}`} title={e.saleId ? 'Open invoice' : undefined}>
                     <td className="px-3 py-2.5 text-[12px] font-mono text-neutral-700 dark:text-neutral-300 whitespace-nowrap">
                       <div>{formatAppDate(e.date)}</div>
                       <div className="text-[11px] text-neutral-500">{formatAppTime(e.date)}</div>

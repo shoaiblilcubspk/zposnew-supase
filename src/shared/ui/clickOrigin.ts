@@ -50,6 +50,14 @@ export function initClickOriginSystem(): void {
       const rect = target.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0 || rect.width > 900 || rect.height > 700) return;
 
+      // Table rows cannot contain a <span> child — flash the row instead of injecting invalid DOM.
+      if (target.tagName === 'TR') {
+        target.classList.add('click-respond-row-active');
+        const releaseRow = () => target.classList.remove('click-respond-row-active');
+        setTimeout(releaseRow, 160);
+        return;
+      }
+
       // Ensure positioning context without altering layout or clipping external badges/tooltips
       const computedPos = window.getComputedStyle(target).position;
       if (computedPos === 'static') {

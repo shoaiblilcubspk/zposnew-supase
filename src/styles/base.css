@@ -346,6 +346,12 @@
   .click-respond-active:not(:disabled) {
     transform: scale(0.96);
   }
+  .click-respond-row-active {
+    background-color: rgba(15, 23, 42, 0.045);
+  }
+  .dark .click-respond-row-active {
+    background-color: rgba(255, 255, 255, 0.06);
+  }
   .ui-ripple-wrap {
     position: absolute;
     inset: 0;
