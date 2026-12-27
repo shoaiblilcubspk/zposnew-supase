@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { StickyFormFooter } from '../../../shared/ui/StickyFormFooter';
 import { BatchStockInSystem } from '../BatchStockInSystem';
 import { TransactionDetailModal } from '../../transactions/TransactionDetailModal';
@@ -8,6 +9,7 @@ import { ProductHistory } from './ProductHistory';
 import { ProductMedia } from './ProductMedia';
 import { ProductDetailHeader } from './ProductDetailHeader';
 import { ProductDetailModals } from './ProductDetailModals';
+import { getSaleById } from '../../../lib/services/sales/salesRepository';
 
 export function ProductDetailHub(props: ProductDetailHubProps) {
   const d = useProductDetail(props);
@@ -16,6 +18,15 @@ export function ProductDetailHub(props: ProductDetailHubProps) {
     selectedSale, setSelectedSale, productSales, setClickedRowId,
     handleSave, isUpdating, isEditMode, setIsEditMode,
   } = d;
+
+  useEffect(() => {
+    if (!props.reopenSaleId) return;
+    let active = true;
+    const local = (productSales || []).find((s: any) => String(s.id) === String(props.reopenSaleId));
+    if (local) { setSelectedSale(local); return; }
+    void getSaleById(props.reopenSaleId).then((sale) => { if (active && sale) setSelectedSale(sale); });
+    return () => { active = false; };
+  }, [props.reopenSaleId, productSales]);
 
   return (
     <>

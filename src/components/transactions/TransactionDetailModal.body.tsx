@@ -260,7 +260,7 @@ export function TransactionDetailModal({ transaction, allTransactions, onNavigat
             profile={profile}
             transactionId={currentSale.id}
             onNavigateToProduct={(productId, fromSale) => {
-              detailNavigate('/inventory/products', { state: { productId, fromSale, returnPath: currentLocation.pathname + currentLocation.search } });
+              detailNavigate('/inventory/products', { state: { productId, fromSale, returnPath: currentLocation.pathname + currentLocation.search, reopenSaleId: transaction.id } });
               onClose();
             }}
           />

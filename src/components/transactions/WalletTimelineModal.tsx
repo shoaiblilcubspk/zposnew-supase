@@ -26,6 +26,7 @@ const PAGE_SIZE = 20;
 interface Props {
   onClose: () => void;
   initialWallet?: WalletTimelineWallet;
+  initialSaleId?: string | null;
   transactions: any[];
   expenses: any[];
   payments: any[];
@@ -38,12 +39,12 @@ interface Props {
 }
 
 export function WalletTimelineModal({
-  onClose, initialWallet = 'all', transactions, expenses, payments, startTs, endTs, currency,
+  onClose, initialWallet = 'all', initialSaleId = null, transactions, expenses, payments, startTs, endTs, currency,
   users, customers, suppliers,
 }: Props) {
   const location = useLocation();
   const memoryKey = `walletTimeline:${location.pathname}`;
-  const saved = readMemory<{ open?: boolean; wallet?: WalletTimelineWallet; direction?: 'ALL' | 'IN' | 'OUT'; search?: string; page?: number }>(memoryKey);
+  const saved = readMemory<{ open?: boolean; wallet?: WalletTimelineWallet; direction?: 'ALL' | 'IN' | 'OUT'; search?: string; page?: number; selectedSaleId?: string | null }>(memoryKey);
   const [wallet, setWallet] = useState<WalletTimelineWallet>(saved?.wallet || initialWallet);
   const [direction, setDirection] = useState<'ALL' | 'IN' | 'OUT'>(saved?.direction || 'ALL');
   const [search, setSearch] = useState(saved?.search || '');
@@ -52,8 +53,16 @@ export function WalletTimelineModal({
   const [reprintSale, setReprintSale] = useState<any | null>(null);
 
   useEffect(() => {
-    writeMemory(memoryKey, { open: true, wallet, direction, search, page });
-  }, [memoryKey, wallet, direction, search, page]);
+    const wantId = initialSaleId || saved?.selectedSaleId;
+    if (!wantId) return;
+    let active = true;
+    const local = (transactions || []).find((s) => String(s.id) === String(wantId));
+    if (local) { setSelectedSale(local); return; }
+    void getSaleById(wantId).then((sale) => { if (active && sale) setSelectedSale(sale); });
+    return () => { active = false; };
+  }, [initialSaleId, transactions]);
+
+  useEffect(() => { writeMemory(memoryKey, { wallet, direction, search, page, selectedSaleId: selectedSale?.id || null }); }, [memoryKey, wallet, direction, search, page, selectedSale?.id]);
 
   const handleClose = () => { removeMemory(memoryKey); onClose(); };
 

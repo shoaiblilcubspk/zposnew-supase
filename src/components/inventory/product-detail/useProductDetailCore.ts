@@ -12,6 +12,7 @@ export interface ProductDetailHubProps {
   product: Product;
   onBack: () => void;
   onEdit: () => void;
+  reopenSaleId?: string | null;
 }
 
 export function useProductDetail({ product: initialProduct, onBack, onEdit }: ProductDetailHubProps) {

@@ -331,6 +331,7 @@ export function ReportsManager() {
       {walletTimeline && (
         <WalletTimelineModal
           initialWallet={walletTimeline}
+          initialSaleId={(location.state as any)?.reopenSaleId || null}
           onClose={() => setWalletTimeline(null)}
           transactions={filteredSales}
           expenses={filteredExpenses}

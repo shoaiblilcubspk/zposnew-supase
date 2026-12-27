@@ -57,10 +57,11 @@ export function InventoryManager() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [showBarcodeGenerator, setShowBarcodeGenerator] = useState(() => localStorage.getItem('barcode_show_generator') === 'true');
   const [viewingSale, setViewingSale] = useState<any | null>(null);
-  const [productReturnPath, setProductReturnPath] = useState<string | null>(() => {
-    const s = location.state as { returnPath?: string } | null;
-    return s?.returnPath || null;
+  const [productReturnContext, setProductReturnContext] = useState<{ path: string; reopenSaleId?: string } | null>(() => {
+    const s = location.state as { returnPath?: string; reopenSaleId?: string } | null;
+    return s?.returnPath ? { path: s.returnPath, reopenSaleId: s.reopenSaleId } : null;
   });
+  const [productReopenSaleId, setProductReopenSaleId] = useState<string | null>(() => (location.state as any)?.reopenSaleId || null);
 
   const detailId = searchParams.get('detail');
   const editId = searchParams.get('edit');
@@ -97,9 +98,10 @@ export function InventoryManager() {
   }, [showBarcodeGenerator]);
 
   useEffect(() => {
-    const navState = location.state as { productId?: string; fromSale?: string; returnPath?: string } | null;
+    const navState = location.state as { productId?: string; fromSale?: string; returnPath?: string; reopenSaleId?: string } | null;
     if (!navState) return;
-    if (navState.returnPath) setProductReturnPath(navState.returnPath);
+    if (navState.reopenSaleId) setProductReopenSaleId(navState.reopenSaleId);
+    if (navState.returnPath) setProductReturnContext({ path: navState.returnPath, reopenSaleId: navState.reopenSaleId });
     if (navState.productId) {
       setSearchParams({ detail: navState.productId });
       window.history.replaceState({}, document.title);
@@ -156,13 +158,14 @@ export function InventoryManager() {
         <div className="main-content-scroll p-1 sm:p-4 lg:p-6 bg-gray-50 dark:bg-app font-sans w-full max-w-[1400px] mx-auto">
           <ProductDetailHub
             product={freshProduct}
+            reopenSaleId={productReopenSaleId}
             onBack={() => {
-              if (productReturnPath) {
-                const dest = productReturnPath;
-                setProductReturnPath(null);
+              if (productReturnContext) {
+                const dest = productReturnContext;
+                setProductReturnContext(null);
                 setDetailProduct(null);
                 setSearchParams({});
-                navigate(dest);
+                navigate(dest.path, { state: dest.reopenSaleId ? { reopenSaleId: dest.reopenSaleId } : undefined });
                 return;
               }
               setDetailProduct(null);

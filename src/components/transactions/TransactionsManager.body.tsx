@@ -118,6 +118,12 @@ export function TransactionsManager() {
     const saved = readMemory<{ open?: boolean; wallet?: WalletTimelineWallet }>(`walletTimeline:${location.pathname}`);
     return saved?.open ? (saved.wallet || 'all') : null;
   });
+  const reopenSaleId = (location.state as any)?.reopenSaleId || null;
+  useEffect(() => {
+    if (!reopenSaleId || walletTimeline) return;
+    const sale = (appSales || []).find((s: any) => String(s.id) === String(reopenSaleId));
+    if (sale) setSelectedTransaction(sale);
+  }, [reopenSaleId, walletTimeline, appSales]);
 
   React.useEffect(() => {
     if (appPendingReturnSaleId) {
@@ -311,6 +317,7 @@ export function TransactionsManager() {
       {walletTimeline && (
         <WalletTimelineModal
           initialWallet={walletTimeline}
+          initialSaleId={reopenSaleId}
           onClose={() => setWalletTimeline(null)}
           transactions={filteredTransactions}
           expenses={appExpenses}
