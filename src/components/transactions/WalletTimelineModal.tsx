@@ -8,6 +8,9 @@ import { Pagination } from '../../shared/ui';
 import { formatCurrency } from '../../lib/currencies';
 import { formatAppDate, formatAppTime } from '../../lib/dateUtils';
 import { buildWalletTimeline, type WalletTimelineWallet } from '../../lib/walletTimeline';
+import { TransactionDetailModal } from './TransactionDetailModal';
+import { ReceiptPrint } from '../pos/ReceiptPrint';
+import { getSaleById } from '../../lib/services/sales/salesRepository';
 
 const WALLETS: Array<{ id: WalletTimelineWallet; label: string }> = [
   { id: 'all', label: 'All' },
@@ -40,6 +43,8 @@ export function WalletTimelineModal({
   const [direction, setDirection] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [selectedSale, setSelectedSale] = useState<any | null>(null);
+  const [reprintSale, setReprintSale] = useState<any | null>(null);
 
   const allEntries = useMemo(() => buildWalletTimeline({
     transactions, expenses, payments, startTs, endTs, lookup: { users, customers, suppliers },
@@ -59,7 +64,16 @@ export function WalletTimelineModal({
   const safePage = Math.min(page, totalPages);
   const rows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  const openSale = async (entry: any) => {
+    if (!entry?.saleId) return;
+    const local = (transactions || []).find((s) => String(s.id) === String(entry.saleId));
+    if (local) { setSelectedSale(local); return; }
+    const fetched = await getSaleById(entry.saleId);
+    if (fetched) setSelectedSale(fetched);
+  };
+
   return (
+    <>
     <Modal
       isOpen
       onClose={onClose}
@@ -124,7 +138,7 @@ export function WalletTimelineModal({
                     </td>
                   </tr>
                 ) : rows.map((e) => (
-                  <tr key={e.id} className="border-b border-neutral-200/70 dark:border-white/[0.06] last:border-b-0 hover:bg-neutral-50 dark:hover:bg-white/[0.02]">
+                  <tr key={e.id} onClick={() => void openSale(e)} className={`border-b border-neutral-200/70 dark:border-white/[0.06] last:border-b-0 hover:bg-neutral-50 dark:hover:bg-white/[0.02] ${e.saleId ? 'cursor-pointer' : ''}`} title={e.saleId ? 'Open invoice' : undefined}>
                     <td className="px-3 py-2.5 text-[12px] font-mono text-neutral-700 dark:text-neutral-300 whitespace-nowrap">
                       <div>{formatAppDate(e.date)}</div>
                       <div className="text-[11px] text-neutral-500">{formatAppTime(e.date)}</div>
@@ -157,5 +171,17 @@ export function WalletTimelineModal({
         )}
       </div>
     </Modal>
+    {selectedSale && (
+      <TransactionDetailModal
+        transaction={selectedSale}
+        allTransactions={transactions}
+        onNavigate={setSelectedSale}
+        onClose={() => setSelectedSale(null)}
+        onBack={() => setSelectedSale(null)}
+        onReprint={(sale) => setReprintSale(sale)}
+      />
+    )}
+    {reprintSale && <ReceiptPrint sale={reprintSale} onClose={() => setReprintSale(null)} />}
+    </>
   );
 }

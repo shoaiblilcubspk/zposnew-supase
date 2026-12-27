@@ -25,6 +25,7 @@ export interface WalletTimelineEntry {
   reference: string;
   reason: string;
   user: string;
+  saleId?: string;
 }
 
 export interface WalletTimelineLookup {
@@ -112,6 +113,7 @@ export function buildWalletTimeline(params: {
           reference,
           reason,
           user,
+          saleId: String(t.id),
         });
       }
     });
@@ -128,6 +130,7 @@ export function buildWalletTimeline(params: {
         reference,
         reason: total < 0 ? 'Credit balance reduced' : 'Credit given to customer',
         user,
+        saleId: String(t.id),
       });
     }
   });

@@ -142,7 +142,7 @@ export function TransactionTable({
             ) : transactions.map(tx => (
               <tr key={tx.id} className="hover:bg-neutral-50 dark:hover:bg-white/[0.02] transition-colors border-b border-neutral-100 dark:border-white/[0.04]">
                 <td className="px-4 py-2.5 whitespace-nowrap align-middle">
-                  <div className="text-[13.5px] font-mono font-bold text-neutral-900 dark:text-white">#{tx.invoiceNumber || tx.receiptNumber}</div>
+                  <button type="button" onClick={() => onView(tx)} className="text-left text-[13.5px] font-mono font-bold text-neutral-900 dark:text-white hover:text-primary hover:underline cursor-pointer" title="Open invoice">#{tx.invoiceNumber || tx.receiptNumber}</button>
                   {tx.dcNumber && (
                     <div className="flex items-center gap-1 mt-0.5 text-[11.5px] font-mono font-semibold text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-white/[0.06] px-1.5 py-0.5 rounded w-fit">
                       <Hash className="w-3 h-3" /> DC: {tx.dcNumber}
