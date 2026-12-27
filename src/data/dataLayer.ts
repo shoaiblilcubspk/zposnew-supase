@@ -18,6 +18,7 @@
  */
 
 import { initLocalDb, flushLocalDb } from './localDb';
+import { repairLegacyQueueIds } from './queueIdRepair';
 import { startSyncWorker, flushQueue } from './syncWorker';
 import { pullAll, needsBootstrap, forceFullResync } from './pullSync';
 
@@ -124,6 +125,14 @@ export async function fullResync(): Promise<void> {
 
 export async function initDataLayer(): Promise<InitResult> {
   await initLocalDb();
+
+  // Repair any legacy non-UUID PK bundles parked from older builds before sync starts.
+  try {
+    const repaired = await repairLegacyQueueIds();
+    if (repaired > 0) console.info(`[dataLayer] repaired ${repaired} legacy queued bundle(s)`);
+  } catch (err) {
+    console.warn('[dataLayer] legacy queue ID repair failed:', err);
+  }
 
   const bootstrapped = await needsBootstrap();
   let pulled: Record<string, number> = {};

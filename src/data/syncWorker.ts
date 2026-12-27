@@ -19,6 +19,7 @@ import {
   requeueRecoverable, isDuplicateKeyError, MAX_RECOVERABLE_RETRIES, type SyncQueueRow,
 } from './syncQueue';
 import { runExclusiveTransaction } from './localDb';
+import { repairLegacyQueueIds } from './queueIdRepair';
 
 /** One server-assigned renumber (see apply_bundle sequence-renumber, migration 0025). */
 export interface RenumberEntry {
@@ -195,6 +196,14 @@ async function runFlush(): Promise<FlushResult> {
   let synced = 0;
   let failed = 0;
   let permanent = 0;
+
+  // Self-heal legacy non-UUID PK bundles (`sup_pay_...` supplier payments) before draining
+  // the queue — rewrites local row IDs + payloads atomically so they no longer park as 400s.
+  try {
+    await repairLegacyQueueIds();
+  } catch (err) {
+    console.warn('[syncWorker] legacy queue ID repair failed:', err);
+  }
 
   // Strict RLS: without a Supabase Auth session nothing can be pushed. Keep every bundle
   // untouched (pending) instead of burning retries — sync resumes as soon as a session exists.
