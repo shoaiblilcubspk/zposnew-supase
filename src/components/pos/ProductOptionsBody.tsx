@@ -17,6 +17,186 @@ interface ProductOptionsBodyProps {
   setSerialNumber: (v: string) => void;
 }
 
+const COLOR_SWATCHES: Array<[string, string]> = [
+  ['navy blue', '#1e3a8a'], ['navy', '#1e3a8a'], ['royal blue', '#2563eb'], ['sky blue', '#38bdf8'],
+  ['light blue', '#60a5fa'], ['blue', '#3b82f6'], ['dark blue', '#1d4ed8'], ['black', '#111827'],
+  ['white', '#f9fafb'], ['cream', '#f5f0e1'], ['ivory', '#fffff0'], ['grey', '#9ca3af'],
+  ['gray', '#9ca3af'], ['charcoal', '#374151'], ['silver', '#c0c0c0'], ['red', '#dc2626'],
+  ['maroon', '#7f1d1d'], ['burgundy', '#800020'], ['wine', '#722f37'], ['pink', '#ec4899'],
+  ['fuchsia', '#d946ef'], ['purple', '#7c3aed'], ['violet', '#8b5cf6'], ['lavender', '#c4b5fd'],
+  ['green', '#16a34a'], ['forest green', '#166534'], ['emerald', '#059669'], ['mint', '#a7f3d0'],
+  ['olive', '#65734b'], ['yellow', '#eab308'], ['mustard', '#d4a017'], ['gold', '#d4af37'],
+  ['orange', '#f97316'], ['brown', '#78350f'], ['espresso', '#3e2723'], ['beige', '#d8c3a5'],
+  ['khaki', '#c3b091'], ['tan', '#d2b48c'], ['peach', '#fdba74'], ['coral', '#fb7185'],
+  ['teal', '#0d9488'], ['turquoise', '#06b6d4'], ['mint green', '#6ee7b7'],
+];
+
+function swatchColorFor(name: string): string | null {
+  const n = name.toLowerCase().trim();
+  for (const [key, hex] of COLOR_SWATCHES) if (n === key) return hex;
+  for (const [key, hex] of COLOR_SWATCHES) if (n.includes(key)) return hex;
+  return null;
+}
+
+function isColorDimension(dimName: string, options: string[]): boolean {
+  if (/colou?r/i.test(dimName)) return true;
+  return options.length > 0 && options.every((o) => swatchColorFor(o) !== null);
+}
+
+function VariantOptionsSelector({
+  product,
+  selectedVariants,
+  setSelectedVariants,
+}: {
+  product: Product;
+  selectedVariants: Record<string, string>;
+  setSelectedVariants: (v: Record<string, string>) => void;
+}) {
+  const dims = product.variants || [];
+  const variantData = product.variantData || [];
+
+  const optionAvailability = (dimIndex: number, dimName: string, option: string): boolean => {
+    if (variantData.length === 0) return true;
+    const wanted = `${dimName}: ${option}`;
+    return variantData.some((vd) => {
+      const vdRecord = vd as unknown as Record<string, unknown>;
+      const thisValue = vdRecord[`option${dimIndex + 1}`];
+      if (thisValue !== wanted) return false;
+      for (let i = 0; i < dims.length; i++) {
+        if (i === dimIndex) continue;
+        const otherSelected = selectedVariants[dims[i].name];
+        if (!otherSelected) continue;
+        const otherWanted = `${dims[i].name}: ${otherSelected}`;
+        if (vdRecord[`option${i + 1}`] !== otherWanted) return false;
+      }
+      if (vd.trackInventory && (vd.stock ?? 0) <= 0) return false;
+      return true;
+    });
+  };
+
+  const choose = (dimName: string, option: string) => {
+    if (selectedVariants[dimName] === option) return;
+    setSelectedVariants({ ...selectedVariants, [dimName]: option });
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-2 border-b border-neutral-200 dark:border-white/[0.08] pb-2">
+        <h4 className="text-[11px] font-mono font-semibold uppercase tracking-widest text-neutral-500">
+          Select Options
+        </h4>
+        <span className="text-[11px] font-medium text-neutral-400 tabular-nums">
+          {dims.map((d) => selectedVariants[d.name]).filter(Boolean).join(' / ') || 'Choose variant'}
+        </span>
+      </div>
+
+      {dims.map((variant: ProductVariant, dimIndex: number) => {
+        const colorMode = isColorDimension(variant.name, variant.options);
+        const selected = selectedVariants[variant.name];
+        return (
+          <div key={variant.name} className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[12px] font-semibold tracking-wide text-neutral-700 dark:text-neutral-200">
+                {variant.name}
+              </label>
+              {selected && (
+                <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 truncate max-w-[55%] text-right">
+                  {selected}
+                </span>
+              )}
+            </div>
+
+            <div className={`flex flex-wrap items-center gap-2 ${colorMode ? 'gap-2.5' : ''}`}>
+              {variant.options.map((opt) => {
+                const isSelected = selected === opt;
+                const available = optionAvailability(dimIndex, variant.name, opt);
+                const hex = colorMode ? swatchColorFor(opt) : null;
+
+                if (colorMode && hex) {
+                  const isLight = ['#f9fafb', '#fffff0', '#f5f0e1', '#fde68a', '#ffffff', '#d8c3a5', '#c3b091', '#d2b48c', '#a7f3d0', '#c4b5fd'].includes(hex);
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      title={opt}
+                      aria-label={`${variant.name}: ${opt}${available ? '' : ' (out of stock)'}`}
+                      aria-pressed={isSelected}
+                      disabled={!available && !isSelected}
+                      onClick={() => choose(variant.name, opt)}
+                      className={`click-respond cursor-pointer relative h-9 w-9 shrink-0 rounded-full border-2 transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                        isSelected
+                          ? 'scale-110 border-emerald-600 shadow-md ring-2 ring-emerald-500/25'
+                          : isLight
+                            ? 'border-neutral-300 dark:border-white/20 hover:scale-105'
+                            : 'border-white/70 dark:border-white/20 hover:scale-105'
+                      } ${!available && !isSelected ? 'opacity-40' : ''}`}
+                      style={{ backgroundColor: hex }}
+                    >
+                      {isSelected && (
+                        <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/25">
+                          <svg className="h-4 w-4 text-white drop-shadow" viewBox="0 0 20 20" fill="currentColor">
+                            <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                          </svg>
+                        </span>
+                      )}
+                      {!available && !isSelected && (
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden rounded-full">
+                          <span className="h-[1.5px] w-[140%] -rotate-45 bg-red-500/80" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                }
+
+                if (colorMode) {
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      disabled={!available && !isSelected}
+                      onClick={() => choose(variant.name, opt)}
+                      title={opt}
+                      className={`click-respond cursor-pointer relative overflow-hidden rounded-xl border px-4 py-2 text-[13px] font-semibold transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                        isSelected
+                          ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                          : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 dark:border-white/[0.08] dark:bg-surface dark:text-neutral-200 dark:hover:border-white/20'
+                      } ${!available && !isSelected ? 'opacity-40' : ''}`}
+                    >
+                      <span className="whitespace-nowrap leading-none">{opt}</span>
+                      {!available && !isSelected && (
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+                          <span className="h-[2px] w-[150%] -rotate-45 bg-red-500 shadow-sm" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                }
+
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={!available && !isSelected}
+                    aria-pressed={isSelected}
+                    onClick={() => choose(variant.name, opt)}
+                    className={`click-respond cursor-pointer min-h-9 min-w-[3rem] rounded-lg border px-3.5 py-2 text-[13px] font-semibold tabular-nums transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                      isSelected
+                        ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                        : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 dark:border-white/[0.08] dark:bg-surface dark:text-neutral-200 dark:hover:border-white/20'
+                    } ${!available && !isSelected ? 'border-dashed text-neutral-400 opacity-60 line-through dark:text-neutral-500' : ''}`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ProductOptionsBody({ product, appProducts, appSettings, childVariations, selectedVariationChildId, setSelectedVariationChildId, selectedVariants, setSelectedVariants, addonItems, updateAddonQuantity, serialNumber, setSerialNumber }: ProductOptionsBodyProps) {
   return (
     <div className="space-y-6">
@@ -61,31 +241,11 @@ export function ProductOptionsBody({ product, appProducts, appSettings, childVar
           </div>
         </div>
       ) : product.variants && product.variants.length > 0 && (
-        <div className="space-y-4">
-          <h4 className="text-[11px] font-mono text-neutral-500 uppercase tracking-wider border-b border-neutral-200 dark:border-white/[0.08] pb-1.5">
-            {"Select Variants"}
-          </h4>
-          {product.variants.map((variant: ProductVariant) => (
-            <div key={variant.name} className="space-y-1.5">
-              <label className="text-[12px] font-medium text-neutral-700 dark:text-neutral-300">{variant.name}</label>
-              <div className="flex flex-wrap gap-1.5">
-                {variant.options.map((opt) => (
-                  <button
-                    key={opt}
-                    onClick={() => setSelectedVariants({ ...selectedVariants, [variant.name]: opt })}
-                    className={`px-3 h-8 text-[13px] font-medium rounded border transition-colors shadow-none ${
-                      selectedVariants[variant.name] === opt
-                        ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-white dark:bg-surface text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-white/[0.08] hover:border-neutral-300 dark:hover:border-white/20'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+        <VariantOptionsSelector
+          product={product}
+          selectedVariants={selectedVariants}
+          setSelectedVariants={setSelectedVariants}
+        />
       )}
 
       {product.productAddons && product.productAddons.length > 0 && (
