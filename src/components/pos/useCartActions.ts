@@ -54,7 +54,7 @@ export function useCartActions() {
       item.product.id === product.id &&
       !item.bundleId && !item.bundle_id &&
       (product.isWeightBased ? false : true) &&
-      (!options?.selectedVariant || item.selectedVariant === options.selectedVariant) &&
+      (!options?.selectedVariant || item.selectedVariant === options.selectedVariant || (options?.selectedVariantId && String(item.selectedVariantId || '') === String(options.selectedVariantId))) &&
       (!options?.serialNumber || item.serialNumber === options.serialNumber)
     );
 
@@ -68,19 +68,57 @@ export function useCartActions() {
       newQuantity = product.isWeightBased ? (isReturnMode ? -1 : 1) : quantityModifier;
     }
 
-    if (product.trackInventory && !isReturnMode) {
-      if (product.stock <= 0) {
+    // Resolve selected variant (by id first, then normalized option labels/fields)
+    const normKey = (v: unknown) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const selectedParts = (options?.selectedVariant || '').split(',').map((x) => normKey(x));
+    const selectedVariantRow = options?.selectedVariantId
+      ? (product.variantData || []).find((vd) => String(vd.id) === String(options.selectedVariantId))
+      : undefined;
+    const matchingVariantRow = selectedVariantRow || ((options?.selectedVariant && product.variantData && product.variantData.length > 0)
+      ? product.variantData.find((vd) => {
+          let match = true;
+          if (vd.option1 && !selectedParts.includes(normKey(vd.option1))) match = false;
+          if (vd.option2 && !selectedParts.includes(normKey(vd.option2))) match = false;
+          if (vd.option3 && !selectedParts.includes(normKey(vd.option3))) match = false;
+          return match;
+        }) || product.variantData.find((vd) => {
+          const parts = (options?.selectedVariant || '').split(',').map((x) => x.trim().toLowerCase());
+          return parts.every((part) => {
+            const [k, ...rest] = part.split(':');
+            const val = rest.join(':').trim();
+            const key = k.trim();
+            const field = key.includes('color') || key.includes('colour') ? vd.color
+              : key.includes('size') || key.includes('age') ? vd.size
+              : key.includes('material') ? vd.material : undefined;
+            return !val || !field || normKey(field) === normKey(val);
+          });
+        })
+      : undefined);
+    const effectiveStock = matchingVariantRow
+      ? Number(matchingVariantRow.stock ?? 0)
+      : Number(product.stock ?? 0);
+    const existingSameLine = appCart.filter(item =>
+      item.product.id === product.id && !item.bundleId && !item.bundle_id &&
+      (matchingVariantRow ? String(item.selectedVariantId || '') === String(matchingVariantRow.id) || item.selectedVariant === options?.selectedVariant : !options?.selectedVariant)
+    ).reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+    const desiredQty = existingSameLine + quantityModifier;
+    if (product.trackInventory && !isReturnMode && product.productType !== 'service' && !product.isService) {
+      if (matchingVariantRow && matchingVariantRow.active === false) {
+        sonner.error(`Variant is inactive — cannot add ${product.name}.`);
+        return;
+      }
+      if (effectiveStock <= 0) {
         if (!appSettings.allowNegativeStock) {
-          sonner.error(`Out of stock! ${product.name} has 0 in stock — cannot add.`);
+          sonner.error(`Out of stock! ${product.name}${matchingVariantRow ? ' — selected variant has 0 stock' : ' has 0 in stock'} — cannot add.`);
           return;
         }
         sonner.warning(`Out of stock! Added ${product.name}, but verify stock.`);
-      } else if (newQuantity > product.stock) {
+      } else if (desiredQty > effectiveStock) {
         if (!appSettings.allowNegativeStock) {
-          sonner.error(`Stock limit exceeded for ${product.name} — only ${product.stock} in stock. Cannot add ${newQuantity}.`);
+          sonner.error(`Stock limit exceeded for ${product.name} — only ${effectiveStock} in stock. Cannot add ${desiredQty}.`);
           return;
         }
-        sonner.warning(`Stock limit exceeded for ${product.name} — only ${product.stock} in stock`);
+        sonner.warning(`Stock limit exceeded for ${product.name} — only ${effectiveStock} in stock`);
       }
     }
 
@@ -117,20 +155,12 @@ export function useCartActions() {
       let basePrice = product.price;
       let baseCost = product.cost;
       
-      if (options?.selectedVariant && product.variantData && product.variantData.length > 0) {
-        const selectedParts = options.selectedVariant.split(',').map(s => s.trim());
-        const matchingVariant = product.variantData.find(vd => {
-          let match = true;
-          if (vd.option1 && !selectedParts.includes(vd.option1)) match = false;
-          if (vd.option2 && !selectedParts.includes(vd.option2)) match = false;
-          return match;
-        });
-
-        if (matchingVariant && matchingVariant.priceOverride !== undefined) {
-          basePrice = matchingVariant.priceOverride;
+      if (matchingVariantRow) {
+        if (matchingVariantRow.priceOverride !== undefined && matchingVariantRow.priceOverride !== null) {
+          basePrice = Number(matchingVariantRow.priceOverride);
         }
-        if (matchingVariant && matchingVariant.cost !== undefined) {
-          baseCost = matchingVariant.cost;
+        if (matchingVariantRow.cost !== undefined && matchingVariantRow.cost !== null) {
+          baseCost = Number(matchingVariantRow.cost);
         }
       }
 
