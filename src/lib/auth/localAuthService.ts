@@ -70,6 +70,19 @@ export function resetFailedAttempts(): void {
 }
 
 /** Login by username (or name/email) + password. Offline-accurate local hash compare. */
+/** After a cloud-verified login, cache the new password hash locally immediately so
+ *  offline/next logins match the new password even before the next pull completes. */
+export async function cacheVerifiedPasswordLocally(userId: string, pin: string): Promise<void> {
+  try {
+    if (!userId || !pin) return;
+    const { fullHash } = await hashPin(pin);
+    const { localExecute } = await import('../../data');
+    await localExecute(`UPDATE staff_users SET password_hash = ? WHERE id = ?;`, [fullHash, userId]);
+  } catch (err) {
+    console.error('[auth] cacheVerifiedPasswordLocally failed:', err);
+  }
+}
+
 export async function findLocalUserByIdentifier(identifier: string): Promise<User | null> {
   const clean = String(identifier || '').trim().toLowerCase();
   if (!clean) return null;

@@ -41,3 +41,5 @@ Full binding manual: `docs/AGENTS_FULL.md` — read only when needed.
 - Cache-friendly: keep related follow-ups in the same session (stable prefix); start a new session for unrelated tasks; do not re-paste large files.
 
 - DB usage MUST be need-based and optimized: no unnecessary/extra queries, writes, polls, or full-table scans; batch/aggregate reads, debounce/dedupe outbox events, reuse cached data, and only touch rows/tables required by the task.
+
+- CREDENTIAL SYNC RULE (all clones/POS devices): after any cloud-verified login or staff password change, immediately update the local `staff_users.password_hash` cache and never block login on a stale local hash; login must always fall back to cloud verification when online, then refresh local hash + pull. Same behavior must exist in every clone via shared localSchema/migrations/auth code.
