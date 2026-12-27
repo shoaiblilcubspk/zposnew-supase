@@ -9,6 +9,8 @@ import { BatchStockInSystem } from './BatchStockInSystem';
 import { PurchaseHistoryTable } from './PurchaseHistoryTable';
 import { PurchaseHistorySummary } from './PurchaseHistorySummary';
 import { usePurchaseHistory } from './usePurchaseHistory';
+import { InventoryStockTimeline } from './InventoryStockTimeline';
+import { useSessionState } from '../../shared/navigation/navigationMemory';
 
 export function PurchaseHistory() {
   const {
@@ -47,8 +49,19 @@ export function PurchaseHistory() {
     handleDeleteRecord,
   } = usePurchaseHistory();
 
+  const [historyMode, setHistoryMode] = useSessionState<'timeline' | 'procurement'>('inventoryHistory:mode', 'timeline');
+
   if (view === 'entry') {
     return <BatchStockInSystem onClose={() => setView('list')} />;
+  }
+
+  if (historyMode === 'timeline') {
+    return (
+      <InventoryStockTimeline
+        onNewStockIn={() => setView('entry')}
+        onShowProcurement={() => setHistoryMode('procurement')}
+      />
+    );
   }
 
   return (
@@ -118,6 +131,15 @@ export function PurchaseHistory() {
             />
 
             <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setHistoryMode('timeline')}
+                className="whitespace-nowrap shrink-0"
+              >
+                Stock Timeline
+              </Button>
               <Button
                 type="button"
                 variant="secondary"

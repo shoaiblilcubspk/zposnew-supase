@@ -111,3 +111,29 @@ export async function getAllInventoryTransactions(limit = 100): Promise<Inventor
   );
   return rows.map((r) => mapRow(r));
 }
+
+export interface InventoryTimelineRow extends InventoryTxRecord {
+  productName: string;
+  sku: string;
+  category: string;
+  supplierName: string;
+}
+
+/** Unified stock movement timeline for Inventory → History (all IN / OUT actions). */
+export async function getInventoryStockTimeline(): Promise<InventoryTimelineRow[]> {
+  const rows = await localQuery<any>(
+    `SELECT l.*, p.name AS product_name, p.sku AS product_sku, p.category AS product_category,
+            s.name AS supplier_name
+       FROM inventory_ledger l
+       LEFT JOIN products p ON p.id = l.product_id
+       LEFT JOIN suppliers s ON s.id = p.supplier_id
+      ORDER BY l.created_at DESC;`
+  );
+  return rows.map((r) => ({
+    ...mapRow(r),
+    productName: r.product_name || 'Unknown Product',
+    sku: r.product_sku || '',
+    category: r.product_category || '',
+    supplierName: r.supplier_name || '',
+  }));
+}

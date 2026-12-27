@@ -11,8 +11,8 @@ import { buildImportPreview, applyImport, previewRows, applyRows, type ImportPre
 function appVersion(): string {
   try {
     const v = (import.meta as any).env?.VITE_APP_VERSION || (import.meta as any).env?.VITE_VERSION;
-    return v || '1.2.7';
-  } catch { return '1.2.7'; }
+    return v || '1.2.8';
+  } catch { return '1.2.8'; }
 }
 
 /** Export selected domains (default: all) as an encrypted .zpos string. */
